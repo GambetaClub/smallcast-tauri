@@ -247,6 +247,7 @@ def whole(old, new, missing=()):
         want, got = (json.loads((d / "config.json").read_text(), parse_float=str) for d in (old, new))
         check(covers(got, switched_off(want)), f"config\n  want {switched_off(want)}\n  got  {got}")
     check(not list(new.glob("migration.*")) and not (new / "migration/data").exists(), "leftovers")
+    check(not list(new.rglob("*.damaged-*")), f"the store's own copy of a damaged file is left: {list(new.rglob('*.damaged-*'))}")
     private(new)
 
 
