@@ -15,6 +15,7 @@ blood --db "$build/store" build --release smallcast.check.main -o build/check
 wait $!
 clang -O2 -fobjc-arc -Wall -Werror -dynamiclib -framework AppKit -o "$build/hidden.dylib" "$kit/hidden.m"
 [ "$build/hidden-proof" -nt "$kit/hidden_proof.swift" ] || swiftc -suppress-warnings -O -o "$build/hidden-proof" "$kit/hidden_proof.swift"
+[ "$build/bin/fsearch" -nt check/stand_ins.sh ] || sh check/stand_ins.sh "$build/bin"
 if [ ! "$build/other" -nt check/other.swift ]; then
   swiftc -O -o "$build/other" check/other.swift
   mkdir -p "$build/pictures"
@@ -22,7 +23,7 @@ if [ ! "$build/other" -nt check/other.swift ]; then
 fi
 
 home=$(mktemp -d)
-trap 'rm -rf "$home"' EXIT
+trap '[ -n "${KEEP_HOME:-}" ] && echo "$home" || rm -rf "$home"' EXIT
 support="$home/Library/Application Support/smallcast-blood"
 mkdir -p "$support"
 if said=$(lockf -k "$support/lock" perl -e 'alarm 5; exec @ARGV' env HOME="$home" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/smallcast-blood" 2>&1); then
@@ -32,4 +33,6 @@ case $said in
 *"already running"*) echo "ok    a second copy is refused" ;;
 *) echo "FAIL  a second copy ended for another reason: $said" >&2; exit 1 ;;
 esac
-"$build/hidden-proof" env HOME="$home" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
+sh check/home.sh "$home" "$build/pictures" "$build/bin"
+# Without /usr/bin in PATH the real osascript, open and pmset cannot be reached, whatever goes wrong.
+"$build/hidden-proof" /usr/bin/env HOME="$home" PATH="$build/bin:/bin" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"

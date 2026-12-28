@@ -1,0 +1,129 @@
+namespace smallcast
+
+/// Work for the one task that owns the files in the data folder, so two writes never race.
+pub enum Chore {
+    Ask { request: launcher.Request }
+    Copied { text: str }
+    /// The app itself is about to copy this, which must not count as a copy of the user's.
+    Own { text: str }
+    Recents { recents: rank.Recents }
+    Zoom { zoom: f64 }
+    Log { events: Vec<store.Event> }
+}
+
+/// What the other workers need from the config.
+pub struct Places { pub repos: Vec<str> = [], pub screenshots: Vec<str> = [] }
+
+bundle Files = { std.sys.Fs, std.sys.Clock, std.sys.Random }
+
+const MODEL: str = "recommender_state.json"
+const TRAIN_EVERY_MS: u64 = 300_000
+const TRAIN_AFTER: u64 = 30
+
+priv struct Keeper {
+    folder: str
+    home: str
+    store: Option<store.Store> = .None
+    clipboard: Option<store.Clipboard> = .None
+    trained_ms: u64 = 0
+}
+
+pub fn keep(desk: Desk, folder: str) needs { Files, rank.Libm, NativeSys, std.sys.Stdio } {
+    let k = Keeper { folder: folder.clone(), home: desk.home.clone() }
+    while (try desk.chores.recv()) is .Ok(chore) {
+        match move chore {
+            .Ask { request } => desk.reply(.Step(k.answer(request, desk)))
+            other => try { k.write(move other)? } catch {
+                store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast blood: $path: $why")
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast blood: $path: $kind")
+                std.os.Errno { .. } => std.sys.Stdio.eprintln("smallcast blood: no random number for a new entry")
+            }
+        }
+    }
+}
+
+priv fn Keeper.write(mut k: Keeper, move chore: Chore) needs { Files, rank.Libm } fails { std.sys.IoError, std.os.Errno, store.Corrupt } {
+    match move chore {
+        .Copied { text } => {
+            let c = k.take_clipboard()?
+            c.record(text)?
+            k.clipboard = .Some(c)
+        }
+        .Own { text } => {
+            let c = k.take_clipboard()?
+            c.suppress_next(text)
+            k.clipboard = .Some(c)
+        }
+        .Recents { recents } => save_recents(k.folder, recents)?
+        .Zoom { zoom } => save_zoom(k.folder, zoom)?
+        .Log { events } => {
+            store.append_events(k.folder, events)?
+            k.train()?
+        }
+        .Ask { .. } => ()
+    }
+}
+
+// Not put back after a failure, so the next use opens the file anew.
+priv fn Keeper.take_clipboard(mut k: Keeper) -> store.Clipboard needs { std.sys.Fs } fails { std.sys.IoError, store.Corrupt } {
+    if std.mem.take(mut k.clipboard) is .Some(c) { c } else { store.open_clipboard(k.folder)? }
+}
+
+priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, rank.Libm } {
+    try { k.serve(request, desk)? } catch {
+        store.Corrupt { path, why } => .Failed { number: number_of(request), why: "$path: $why" }
+        store.Missing { .. } => .Failed { number: number_of(request), why: "it is already gone" }
+        std.sys.IoError { kind, path } => .Failed { number: number_of(request), why: "$path: $kind" }
+    }
+}
+
+priv fn Keeper.serve(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, rank.Libm } fails { std.sys.IoError, store.Corrupt, store.Missing } {
+    match request {
+        .LoadUsage { number } => return .Usage { number, scores: k.model().scores(now_ms()) }
+        .LoadClipboard { number } => {
+            let c = k.take_clipboard()?
+            let entries = c.entries()?
+            k.clipboard = .Some(c)
+            return .Clipboard { number, entries }
+        }
+        .DeleteClipboard { number, id } => {
+            let c = k.take_clipboard()?
+            c.delete(id)?
+            k.clipboard = .Some(c)
+            return .Done(number)
+        }
+        _ => ()
+    }
+    if k.store is .None { k.store = .Some(store.open(k.folder, k.home)?) }
+    let .Some(s) = k.store else { return .Tick }
+    match request {
+        .LoadLists { number } => {
+            desk.places.with { mut p => p = Places { repos: s.config.github_repos.clone(), screenshots: s.config.screenshot_dirs.clone() } }
+            let settings = launcher.Settings { show_snippets: s.config.show_snippets_inline, show_quicklinks: s.config.show_quicklinks_inline, recommend: s.config.enable_recommendations }
+            .Lists { number, snippets: s.snippets()?, quicklinks: s.quicklinks()?, apps: installed_apps(k.home), settings }
+        }
+        .DeleteSnippet { number, id } => {
+            s.delete_snippet(id)?
+            .Done(number)
+        }
+        .DeleteQuicklink { number, id } => {
+            s.delete_quicklink(id)?
+            .Done(number)
+        }
+        _ => .Tick
+    }
+}
+
+priv fn Keeper.model(k: Keeper) -> rank.Model needs { std.sys.Fs } {
+    rank.Model.from_json(std.sys.Fs.read_text(std.path.join(k.folder, MODEL)) ?? "")
+}
+
+priv fn Keeper.train(mut k: Keeper) needs { Files, rank.Libm } fails { std.sys.IoError } {
+    let now = now_ms()
+    let .Some(s) = k.store else { return }
+    if !s.config.enable_recommendations || now < k.trained_ms.saturating_add(TRAIN_EVERY_MS) { return }
+    k.trained_ms = now
+    let log = std.sys.Fs.read_text(store.events_path(k.folder)) ?? ""
+    if log.lines().len() < k.model().train_examples + TRAIN_AFTER { return }
+    save(std.path.join(k.folder, MODEL), rank.Model.train(log, now).to_json())?
+}

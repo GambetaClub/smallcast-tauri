@@ -1,0 +1,17 @@
+namespace smallcast
+
+/// The screens that are still to come. Each gets its own drawing in this one `match`.
+pub fn draw_unbuilt(mut v: ui.View<Msg>, c: look.Colors, view: launcher.View) {
+    let title = match view {
+        .CreateSnippet => "New snippet"
+        .CreateQuicklink => "New quicklink"
+        .EditSnippet { .. } => "Edit snippet"
+        .EditQuicklink { .. } => "Edit quicklink"
+        .Preferences => "Preferences"
+        .Help => "Help"
+        .Analytics => "Analytics"
+        .Stats => "System stats"
+        .Palette | .Placeholder { .. } => return
+    }
+    look.screen(mut v, "screen", title, c, Msg.Back) { mut v => look.note(mut v, "unbuilt", "Not built yet", c) }
+}

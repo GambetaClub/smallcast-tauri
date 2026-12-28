@@ -2,28 +2,12 @@ namespace smallcast
 
 pub const ANSWERED: u32 = 0x5007
 
-@derive(Copy, Eq)
-pub enum Question { EmptyTrash, Restart, ShutDown, LogOut }
-
-const QUESTIONS: [Question; 4] = [.EmptyTrash, .Restart, .ShutDown, .LogOut]
-
-priv fn words(q: Question) -> (str, str, str) {
-    match q {
-        .EmptyTrash => ("Empty Trash?", "This permanently deletes everything in your Trash.", "Empty Trash")
-        .Restart => ("Restart your Mac?", "macOS will close all apps. Unsaved work may be lost.", "Restart")
-        .ShutDown => ("Shut down your Mac?", "macOS will close all apps. Unsaved work may be lost.", "Shut Down")
-        .LogOut => ("Log out of your account?", "macOS will close all apps in this session.", "Log Out")
-    }
-}
-
 // Hide the panel first: it floats above the question.
-pub fn ask(host: u64, q: Question) needs { NativeSys } {
-    let (title, detail, yes) = words(q)
-    for i in 0..QUESTIONS.len() {
-        if QUESTIONS[i] == q { NativeSys.ask(host, ANSWERED.to_u64(), i.to_i64(), std.bytes.of_str(title), std.bytes.of_str(detail), std.bytes.of_str(yes)) }
-    }
+pub fn ask(host: u64, number: u64, title: str, detail: str, yes: str) needs { NativeSys } {
+    NativeSys.ask(host, ANSWERED.to_u64(), number.to_i64(), std.bytes.of_str(title), std.bytes.of_str(detail), std.bytes.of_str(yes))
 }
 
-pub fn confirmed(ev: ui.engine.HostEvent) -> Option<Question> {
-    if ev.b == 1 { .Some(QUESTIONS[ev.a.to_u64()]) } else { .None }
+pub fn answer_to(ev: ui.engine.HostEvent) -> launcher.Input {
+    let number = ev.a.to_u64()
+    if ev.b == 1 { .Done(number) } else { .Declined(number) }
 }

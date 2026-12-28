@@ -1,0 +1,111 @@
+namespace smallcast
+
+pub const ANSWERS: u32 = 0x5004
+
+pub bundle Work = { live.Programs, NativeSys, std.sys.Fs }
+
+pub enum Answer {
+    Step { input: launcher.Input }
+    Picture { path: str, large: bool, picture: Option<Thumbnail> }
+    Body { path: str, text: str }
+    Icons { icons: Vec<Drawn> }
+}
+
+/// Pictures and the text for the rows on screen, the first the most wanted.
+@derive(Eq)
+pub struct Look { pub body: Option<str> = .None, pub pictures: Vec<Want> = [] }
+
+@derive(Eq)
+pub struct Want { pub path: str, pub side: u32, pub large: bool }
+
+pub enum Errand {
+    Ask { request: launcher.Request }
+    Icons { ink: str, zoom: f32 }
+}
+
+/// One queue for each kind of work, so work that hangs holds up only its own kind.
+pub struct Desk {
+    pub home: str
+    pub host: u64
+    pub board: Pasteboard
+    pub places: std.sync.Mutex<Places>
+    pub answers: std.sync.Channel<Answer>
+    pub chores: std.sync.Channel<Chore>
+    pub errands: std.sync.Channel<Errand>
+    pub scripts: std.sync.Channel<launcher.Request>
+    pub screenshots: std.sync.Channel<launcher.Request>
+    // In these a newer request ends the one before it, also while its program runs.
+    pub files: std.sync.Channel<launcher.Request>
+    pub lists: std.sync.Channel<launcher.Request>
+    pub first_issues: std.sync.Channel<launcher.Request>
+    pub looks: std.sync.Channel<Look>
+}
+
+pub fn Desk.new(home: str, host: u64, board: Pasteboard) -> Desk {
+    Desk {
+        home: home.clone(), host, board: Pasteboard { name: board.name.clone() }, places: std.sync.Mutex.new(Places {})
+        answers: std.sync.Channel.unbounded(), chores: std.sync.Channel.unbounded(), errands: std.sync.Channel.unbounded()
+        scripts: std.sync.Channel.unbounded(), screenshots: std.sync.Channel.unbounded(), files: std.sync.Channel.unbounded()
+        lists: std.sync.Channel.unbounded(), first_issues: std.sync.Channel.unbounded(), looks: std.sync.Channel.unbounded()
+    }
+}
+
+pub fn Desk.close(d: Desk) {
+    d.chores.close()
+    d.errands.close()
+    d.scripts.close()
+    d.screenshots.close()
+    d.files.close()
+    d.lists.close()
+    d.first_issues.close()
+    d.looks.close()
+}
+
+pub fn Desk.release(move d: Desk) {
+    let Desk { places, answers, chores, errands, scripts, screenshots, files, lists, first_issues, looks, .. } = move d
+    let _ = std.sync.Mutex.into_inner(move places)
+    std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move chores)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move screenshots)
+    std.sync.Channel.release(move files)
+    std.sync.Channel.release(move lists)
+    std.sync.Channel.release(move first_issues)
+    std.sync.Channel.release(move looks)
+}
+
+pub fn Desk.reply(d: Desk, move answer: Answer) needs { NativeSys } {
+    let _ = d.answers.try_send(move answer)
+    let _ = NativeSys.post_event(d.host, ANSWERS.to_u64(), 0, 0, 0)
+}
+
+/// Everything the launcher asks for that the main thread does not do itself.
+pub fn Desk.send(d: Desk, move request: launcher.Request) {
+    match request {
+        .LoadLists { .. } | .LoadUsage { .. } | .LoadClipboard { .. } | .DeleteSnippet { .. } | .DeleteQuicklink { .. } | .DeleteClipboard { .. } => {
+            let _ = d.chores.try_send(.Ask(request))
+        }
+        .SearchFiles { .. } => { let _ = d.files.try_send(request) }
+        .LoadScreenshots { .. } => { let _ = d.screenshots.try_send(request) }
+        .SearchIssues { query, .. } if query.is_empty() => { let _ = d.first_issues.try_send(request) }
+        .LoadSkills { .. } | .LoadAgents { .. } | .LoadServers { .. } | .LoadContainers { .. } | .LoadPullRequests { .. } | .SearchIssues { .. } | .LoadAssignedIssues { .. } => {
+            let _ = d.lists.try_send(request)
+        }
+        .ActivateAgent { .. } | .OpenShell { .. } | .OpenLogs { .. } | .System { .. } => { let _ = d.scripts.try_send(request) }
+        _ => { let _ = d.errands.try_send(.Ask(request)) }
+    }
+}
+
+pub fn number_of(request: launcher.Request) -> u64 {
+    match request {
+        .LoadLists { number } | .LoadUsage { number } | .LoadClipboard { number } | .SearchFiles { number, .. } | .LoadScreenshots { number, .. }
+            | .LoadSkills { number } | .LoadAgents { number } | .LoadServers { number } | .LoadContainers { number } | .LoadPullRequests { number }
+            | .SearchIssues { number, .. } | .LoadAssignedIssues { number } | .RunApp { number, .. } | .ActivateAgent { number, .. }
+            | .OpenShell { number, .. } | .OpenLogs { number, .. } | .OpenUrl { number, .. } | .OpenQuicklink { number, .. } | .OpenPane { number, .. }
+            | .OpenFile { number, .. } | .RevealFile { number, .. } | .CopyText { number, .. } | .CopyImage { number, .. } | .CopySkill { number, .. }
+            | .Paste { number } | .Confirm { number, .. } | .System { number, .. } | .DeleteSnippet { number, .. } | .DeleteQuicklink { number, .. }
+            | .DeleteClipboard { number, .. } | .CheckUpdates { number } => number
+        .Hide | .Record { .. } | .SaveRecents => 0
+    }
+}

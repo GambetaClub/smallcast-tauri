@@ -149,3 +149,15 @@ uint64_t ck_wakeups(void) {
     proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&used);
     return used.ri_interrupt_wkups;
 }
+
+static uint64_t pastes;
+static bool may_paste = true;
+
+void ck_allow_paste(int32_t on) { may_paste = on; }
+
+int32_t ck_paste(void) {
+    pastes += may_paste;
+    return may_paste;
+}
+
+uint64_t ck_pastes(void) { return pastes; }

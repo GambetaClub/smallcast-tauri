@@ -3,37 +3,62 @@ namespace smallcast
 const LOOK_CHANGED: u32 = 0x5001
 const STATUS_CLICKED: u32 = 0x5002
 const MENU_PICKED: u32 = 0x5003
-const APPS_FOUND: u32 = 0x5004
+const RIGHT_PRESSED: u32 = 0x5008
 const MENU_OPEN: i32 = 1
+const MENU_PREFERENCES: i32 = 3
+const RIGHT_BUTTON: u32 = 0x10000
 pub const SHORTCUT: u32 = 1
 const SPACE_KEY: u32 = 49
 const REST_MS: u64 = 1000
 const CLICK_GRACE_NS: u64 = 250_000_000
 
+pub bundle Front = { ui.WindowHost, NativeSys, Typist, rank.Libm, std.sys.Clock, std.sys.Random }
+
 pub struct Panel {
     pub window: ui.Window
     pub scene: ui.Scene<Msg>
-    pub palette: Palette = Palette {}
+    pub palette: Palette
     pub shown: bool = false
+    pub spare: bool = true
     events: buf<ui.engine.HostEvent>
     blurred_ns: u64 = 0
+    focused: bool = false
     animating: bool = false
-    pub spare: bool = true
+    board: Pasteboard
+    requests: Vec<launcher.Request>
+    log: Vec<store.Event> = []
 }
 
-pub fn Panel.create() -> Panel needs { ui.WindowHost, NativeSys } {
+pub fn Panel.create(move recents: rank.Recents, zoom: f64, board: Pasteboard) -> Panel needs { Front } {
     NativeSys.make_app()
+    let requests: Vec<launcher.Request> = []
+    let now = now_ms()
+    let palette = Palette { launcher: launcher.Launcher.new(new_session(), move recents, now, mut requests), now, zoom }
     let p = Panel {
-        window: ui.Window.open(WIDTH, HEIGHT, "smallcast blood", .Dark, .FloatingPanel { start_hidden: true })
-        scene: ui.Scene.open<Msg>(128, WIDTH, HEIGHT)
+        window: ui.Window.open(look.WIDTH, look.HEIGHT, "smallcast blood", .Dark, .FloatingPanel { start_hidden: true })
+        scene: ui.Scene.open<Msg>(128, look.WIDTH, look.HEIGHT)
+        palette, board: Pasteboard { name: board.name.clone() }, requests
         events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     }
     NativeSys.prepare_panel(p.window.host_handle())
+    NativeSys.watch_right_clicks(p.window.host_handle(), RIGHT_PRESSED.to_u64())
     let _ = p.window.set_window_level(.ScreenSaver)
-    p.follow_look()
-    p.send(.Reset)
-    p.render()
     p
+}
+
+/// The first draw, and the requests that have waited for the desk.
+pub fn Panel.begin(mut p: Panel, desk: Desk) needs { Front } {
+    p.follow_look(desk)
+    p.resize()
+    p.carry(desk)
+    p.palette.follow(.Nothing)
+    p.settle(desk)
+    p.send(.Focus)
+    p.render()
+}
+
+priv fn new_session() -> str needs { std.sys.Random } {
+    (std.Uuid.v4() ?? std.Uuid.nil()).text()
 }
 
 pub fn Panel.take_shortcut(mut p: Panel) -> bool needs { ui.WindowHost } {
@@ -44,17 +69,30 @@ priv fn Panel.send(mut p: Panel, move msg: Msg) {
     ui.dispatch_with(mut p.scene, mut p.palette, move msg, draw, update)
 }
 
-priv fn Panel.follow_look(mut p: Panel) needs { ui.WindowHost, NativeSys } {
+priv fn Panel.follow_look(mut p: Panel, desk: Desk) needs { Front } {
     let light = NativeSys.is_light() != 0
     p.palette.light = light
     let _ = p.window.set_theme(if light { .Light } else { .Dark })
     let _ = p.window.set_glass(ui.GlassKnobs {
         frost_opacity: 1.0
-        corner_radius: RADIUS
+        corner_radius: look.RADIUS
         appearance: if light { .Light } else { .Dark }
         ..ui.GlassKnobs.off()
     })
+    p.want_icons(desk)
     p.scene.invalidate()
+}
+
+priv fn Panel.want_icons(p: Panel, desk: Desk) {
+    let _ = desk.errands.try_send(.Icons { ink: if p.palette.light { "#17181a" } else { "#f5f5f5" }, zoom: p.palette.zoom.to_f32() })
+}
+
+priv fn Panel.resize(mut p: Panel) needs { ui.WindowHost, std.sys.Clock } {
+    let size = p.palette.size()
+    let _ = p.window.set_ui_scale((p.palette.zoom * 1000.0).round().to_u64())
+    let _ = p.window.set_logical_size(size.w.to_u32(), size.h.to_u32())
+    // The window tells its scene only about a resize by the user.
+    let _ = p.route(ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: (size.w * 16.0).to_i32(), b: (size.h * 16.0).to_i32(), t_ns: std.sys.Clock.now() })
 }
 
 priv fn Panel.restore_surfaces(mut p: Panel) needs { NativeSys } {
@@ -73,72 +111,176 @@ pub fn Panel.render(mut p: Panel) needs { ui.WindowHost, NativeSys } {
     p.animating = animating
 }
 
-priv fn Panel.show(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost, NativeSys } {
+priv fn Panel.show(mut p: Panel, desk: Desk, move input: launcher.Input) needs { Front } {
+    let plain = input is .Opened { clipboard: false, .. }
+    p.step(desk, move input)
+    p.settle(desk)
+    p.send(.Focus)
+    if p.shown { return }
     if p.window.display_at_pointer() is .Some(display) {
         let area = std.simd.f32x4.to_array(display.frame)
-        let _ = p.window.set_panel_origin(area[0] + (area[2] - WIDTH) / 2.0, area[1] + (area[3] - HEIGHT) / 2.0)
+        let _ = p.window.set_panel_origin(area[0] + (area[2] - look.WIDTH) / 2.0, area[1] + (area[3] - look.HEIGHT) / 2.0)
     }
-    p.render()
+    // Drawing for a hidden window waits for the screen. The plain list is there from the last hide, so it shows without.
+    if !plain { p.render() }
     p.window.set_visible(true)
     p.shown = true
-    // A full channel already holds the same request.
-    let _ = asks.try_send(())
+    p.focused = true
+}
+
+priv fn Panel.open(mut p: Panel, desk: Desk, clipboard: bool) needs { Front } {
+    p.show(desk, .Opened { session: new_session(), clipboard })
 }
 
 priv fn Panel.hide(mut p: Panel) needs { ui.WindowHost } {
+    if !p.shown { return }
     p.window.set_visible(false)
     p.shown = false
-    p.send(.Reset)
+    p.palette.wishes.push(.Step(.Hidden))
 }
 
-priv fn Panel.toggle(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost, NativeSys } {
-    if p.shown { p.hide() } else { p.show(asks) }
+priv fn Panel.toggle(mut p: Panel, desk: Desk) needs { Front } { if p.shown { p.hide() } else { p.open(desk, false) } }
+
+priv fn Panel.step(mut p: Panel, desk: Desk, move input: launcher.Input) needs { Front } {
+    let now = now_ms()
+    let kept: Kept = match input {
+        .Pointed { .. } | .Tick | .RightClicked { .. } | .MenuClosed => .Scroll
+        .Query { .. } | .Key { .. } => .Lists
+        _ => .Nothing
+    }
+    let view = p.palette.launcher.view is .Palette
+    p.palette.now = now
+    p.palette.launcher.step(move input, now, mut p.requests)
+    p.carry(desk)
+    p.palette.follow(kept)
+    if view != (p.palette.launcher.view is .Palette) { p.send(.Focus) }
+    p.scene.invalidate()
 }
 
-priv fn Panel.grant(mut p: Panel) needs { ui.WindowHost, Launcher } {
-    match std.mem.replace(mut p.palette.wish, .None) {
-        .None => ()
-        .Hide => p.hide()
-        .Open { path } => {
-            p.hide()
-            Launcher.open(path)
+/// Carries out all that the last event led to.
+priv fn Panel.settle(mut p: Panel, desk: Desk) needs { Front } {
+    while p.palette.wishes.len() > 0 {
+        for wish in move std.mem.take(mut p.palette.wishes) {
+            match wish {
+                .Step { input } => p.step(desk, input)
+                .Zoom { zoom } => {
+                    p.palette.zoom = zoom
+                    p.resize()
+                    p.want_icons(desk)
+                    p.palette.follow(.Lists)
+                    p.scene.invalidate()
+                    let _ = desk.chores.try_send(.Zoom(zoom))
+                }
+                .Drag { path } => drag_file(p.window.host_handle(), path)
+            }
+        }
+    }
+    if p.log.len() > 0 { let _ = desk.chores.try_send(.Log(std.mem.take(mut p.log))) }
+    if p.palette.next_look() is .Some(look) { let _ = desk.looks.try_send(look) }
+    if !p.shown { p.palette.drop_pictures(mut p.window) }
+}
+
+priv fn Panel.carry(mut p: Panel, desk: Desk) needs { Front } {
+    for request in move std.mem.take(mut p.requests) {
+        let number = number_of(request)
+        match request {
+            .Hide => p.hide()
+            .CopyText { text, private, .. } => {
+                if private { let _ = desk.chores.try_send(.Own(text.clone())) }
+                p.board.copy_text(text)
+                p.palette.wishes.push(.Step(.Done(number)))
+            }
+            .Paste { .. } => p.palette.wishes.push(.Step(match (try Typist.paste()) {
+                .Ok(_) => .Done(number)
+                .Err(why) => .Failed { number, why: why.text() }
+            }))
+            .Confirm { title, message, yes, .. } => ask(p.window.host_handle(), number, title, message, yes)
+            .Record { event } => p.log.push(event)
+            .SaveRecents => { let _ = desk.chores.try_send(.Recents(p.palette.launcher.recents.clone())) }
+            .CheckUpdates { .. } => p.palette.wishes.push(.Step(.Failed { number, why: "this version cannot update itself yet" }))
+            other => desk.send(other)
         }
     }
 }
 
-priv fn Panel.handle(mut p: Panel, ev: ui.engine.HostEvent, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<App>>) -> bool needs { ui.WindowHost, NativeSys, Launcher } {
+priv fn Panel.take_answers(mut p: Panel, desk: Desk) needs { Front } {
+    while desk.answers.try_recv() is .Ok(answer) {
+        p.scene.invalidate()
+        match move answer {
+            .Step { input } => p.step(desk, input)
+            .Picture { path, large, picture } => p.palette.keep_picture(mut p.window, path, large, picture)
+            .Body { path, text } => p.palette.body = .Some((path, text))
+            .Icons { icons } => {
+                p.palette.keep_icons(mut p.window, icons)
+                p.palette.show_rows(true)
+            }
+        }
+    }
+}
+
+priv fn Panel.route(mut p: Panel, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    p.window.route_event_with(ev, mut p.scene, mut p.palette, draw, update)
+}
+
+/// A press and its release at a point of the window, for the presses the shell keeps to itself.
+priv fn Panel.right_press(mut p: Panel, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    let a = (ev.a.to_f64() / p.palette.zoom).round().to_i32()
+    let b = (ev.b.to_f64() / p.palette.zoom).round().to_i32()
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = p.route(ui.engine.HostEvent { kind, mods: RIGHT_BUTTON, a, b, t_ns: ev.t_ns }) }
+}
+
+priv fn Panel.handle(mut p: Panel, desk: Desk, ev: ui.engine.HostEvent) -> bool needs { Front } {
     match ev.kind {
-        ui.engine.EV_HOTKEY => p.toggle(asks)
+        ui.engine.EV_HOTKEY => if ev.a == CLIPBOARD_SHORTCUT.to_i32() { p.open(desk, true) } else { p.toggle(desk) }
         // The press on the menu-bar icon has already hidden an open panel by taking its focus.
-        STATUS_CLICKED => if p.shown || ev.t_ns - p.blurred_ns > CLICK_GRACE_NS { p.toggle(asks) }
-        MENU_PICKED => {
-            if ev.a != MENU_OPEN { return false }
-            if !p.shown { p.show(asks) }
+        STATUS_CLICKED => if p.shown || ev.t_ns - p.blurred_ns > CLICK_GRACE_NS { p.toggle(desk) }
+        MENU_PICKED => match ev.a {
+            MENU_OPEN => if !p.shown { p.open(desk, false) }
+            MENU_PREFERENCES => p.show(desk, .PreferencesOpened)
+            _ => return false
         }
-        ui.EV_REOPEN => if !p.shown { p.show(asks) }
-        ui.engine.EV_BLUR => if p.shown {
-            p.blurred_ns = ev.t_ns
-            p.hide()
+        ui.EV_REOPEN => if !p.shown { p.open(desk, false) }
+        ui.engine.EV_FOCUS => p.focused = true
+        ui.engine.EV_BLUR => {
+            p.focused = false
+            if p.shown && !is_dragging() {
+                p.blurred_ns = ev.t_ns
+                p.hide()
+            }
         }
-        LOOK_CHANGED => p.follow_look()
-        APPS_FOUND => while finds.try_recv() is .Ok(apps) {
-            p.palette.replace_apps(move apps)
-            p.scene.invalidate()
+        DRAG_ENDED => {
+            let _ = p.route(ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0, a: -16, b: -16, t_ns: ev.t_ns })
+            if !p.focused { p.hide() }
         }
+        LOOK_CHANGED => p.follow_look(desk)
+        ANSWERS => p.take_answers(desk)
+        COPIED => if take_copy() is .Some(text) { let _ = desk.chores.try_send(.Copied(text)) }
+        ANSWERED => p.step(desk, answer_to(ev))
+        RIGHT_PRESSED => p.right_press(ev)
         _ => {
-            if !p.window.route_event_with(ev, mut p.scene, mut p.palette, draw, update) { return false }
-            p.grant()
+            if !p.route(ev) { return false }
+            if p.palette.wishes.is_empty() { return true }
         }
     }
+    p.settle(desk)
     true
 }
 
-pub fn Panel.turn(mut p: Panel, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<App>>, wait_ms: u64) -> bool needs { ui.WindowHost, NativeSys, Launcher } {
+/// Waits for events and handles them. False once the app must end.
+pub fn Panel.turn(mut p: Panel, desk: Desk, wait_ms: u64) -> bool needs { Front } {
     if p.shown { p.restore_surfaces() }
     let resting = p.spare && !p.shown
-    let count = p.window.poll_window(if resting { std.num.min(wait_ms, REST_MS) } else { wait_ms }, mut std.buf.slice_mut<ui.engine.HostEvent>(mut p.events, 0, 32), mut p.scene, ui.OutlineText {})
+    let wait = if resting { std.num.min(wait_ms, REST_MS) } else { wait_ms }
+    if p.palette.launcher.next_tick() is .Some(at) { wait = std.num.min(wait, at.saturating_sub(now_ms())) }
+    let count = p.window.poll_window(wait, mut std.buf.slice_mut<ui.engine.HostEvent>(mut p.events, 0, 32), mut p.scene, ui.OutlineText {})
     for i in 0..count {
-        if !p.handle(p.events.get(i), asks, finds) { return false }
+        if !p.handle(desk, p.events.get(i)) { return false }
+        // A key goes to what is drawn, so an event must see what the one before it changed.
+        if i + 1 < count { p.render() }
+    }
+    if p.palette.launcher.next_tick() is .Some(at) && at <= now_ms() {
+        p.step(desk, .Tick)
+        p.settle(desk)
     }
     p.render()
     if resting && count == 0 && !p.window.has_pending_submit() {

@@ -13,6 +13,9 @@ priv shareable extern service Mac {
     fn click(title: [u8]) -> i32 = "ck_click"
     fn is_asking() -> i32 = "ck_is_asking"
     fn type_answer(code: u32, character: u32) = "ck_type_answer"
+    fn allow_paste(on: i32) = "ck_allow_paste"
+    fn paste() -> i32 = "ck_paste"
+    fn pastes() -> u64 = "ck_pastes"
     fn wakeups() -> u64 = "ck_wakeups"
 }
 
@@ -57,8 +60,7 @@ priv fn own_board() -> smallcast.Pasteboard needs { Mac } {
     smallcast.Pasteboard { name: std.text.from_utf8_slice(std.buf.slice<u8>(name, 0, length)) ?? "" }
 }
 
-priv fn clipboard(mut r: Rig, files: str) needs { Mac, ui.WindowHost, smallcast.NativeSys, std.sys.Host } {
-    let board = own_board()
+priv fn clipboard(mut r: Rig, files: str, board: smallcast.Pasteboard) needs { ui.WindowHost, smallcast.NativeSys, std.sys.Host } {
     let _ = other(["copy", board.name.clone(), "here before the app"])
     board.watch(r.panel.window.host_handle())
     note(mut r, next_copy(mut r, 2000) == "here before the app", "a text copied before the start is seen")
@@ -163,31 +165,21 @@ priv fn dragging(mut r: Rig, files: str) needs { Mac, ui.WindowHost, smallcast.N
     }
 }
 
-priv fn answer(mut r: Rig) -> Option<smallcast.Question> needs { ui.WindowHost, std.sys.Clock } {
-    match next_event(mut r, smallcast.ANSWERED, 1000) {
-        .Some(ev) => smallcast.confirmed(ev)
-        .None => .None
-    }
-}
-
-priv fn asking(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Mac, Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    let host = r.panel.window.host_handle()
-    for (q, yes) in [(smallcast.Question.EmptyTrash, "Empty Trash"), (smallcast.Question.Restart, "Restart"), (smallcast.Question.ShutDown, "Shut Down"), (smallcast.Question.LogOut, "Log Out")] {
-        smallcast.ask(host, q)
+priv fn asking(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
+    for (command, line) in [("Restart", "to restart"), ("Shut Down", "to shut down"), ("Log Out", "to log out"), ("Empty Trash", "to empty trash")] {
+        pick(mut r, desk, std.text.lower(command), command)
+        r.expect(desk, "$command hides the panel and asks first") { p => !p.shown && Mac.is_asking() == 1 }
         for (code, character) in [(36u32, 13u32), (76, 3), (49, ' ')] { Mac.type_answer(code, character) }
-        note(mut r, Mac.is_asking() == 1, "Return, Enter and Space do not answer \"$yes\"")
-        note(mut r, Mac.click(std.bytes.of_str(yes)) == 1 && answer(mut r) == .Some(q), "clicking $yes says yes to it")
-        note(mut r, Mac.is_asking() == 0, "the question is gone")
+        note(mut r, Mac.is_asking() == 1, "Return, Enter and Space do not answer \"$command\"")
+        Mac.type_answer(53, 27)
+        r.expect(desk, "Escape says no") { _ => Mac.is_asking() == 0 }
+        settle(mut r, desk, 100)
+        note(mut r, !ran(r.home, line), "and nothing happens")
+        pick(mut r, desk, std.text.lower(command), command)
+        r.expect(desk, "$command asks again") { _ => Mac.is_asking() == 1 }
+        note(mut r, Mac.click(std.bytes.of_str(command)) == 1, "the button says $command")
+        does(mut r, desk, "clicking it does it", line)
     }
-    smallcast.ask(host, .Restart)
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "the panel opens while a question is open") { p => p.shown }
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "and hides") { p => !p.shown }
-    note(mut r, Mac.click(std.bytes.of_str("Cancel")) == 1 && next_event(mut r, smallcast.ANSWERED, 1000) is .Some(ev) && smallcast.confirmed(ev) is .None, "Cancel says no")
-    smallcast.ask(host, .Restart)
-    Mac.type_answer(53, 27)
-    note(mut r, next_event(mut r, smallcast.ANSWERED, 1000) is .Some(ev) && smallcast.confirmed(ev) is .None, "Escape says no")
 }
 
 priv fn login(mut r: Rig) needs { Mac, smallcast.NativeSys, std.sys.Stdio } {
@@ -197,16 +189,14 @@ priv fn login(mut r: Rig) needs { Mac, smallcast.NativeSys, std.sys.Stdio } {
     note(mut r, Mac.login_asked() == 0 && why == "Not allowed – ask someone", "turning it off unregisters it and passes on why macOS refused")
 }
 
-priv fn system_functions(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Mac, Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Host, std.tasks.Tasks } {
+/// What needs no workers. It reads the events itself, so it runs before the panel does.
+priv fn system_functions(mut r: Rig, board: smallcast.Pasteboard) needs { Mac, Keys, ui.WindowHost, smallcast.NativeSys, std.sys.Host, std.tasks.Tasks } {
     let files = std.sys.Env.var("CHECK_FILES") ?? ""
-    Mac.guard()
-    clipboard(mut r, files)
+    clipboard(mut r, files, board)
     pasting(mut r)
     pictures(mut r, files)
     dragging(mut r, files)
-    asking(mut r, asks, finds)
     login(mut r)
-    Mac.release_board()
 }
 
 priv fn copy_big_picture(mut r: Rig) needs { Mac, ui.WindowHost, smallcast.NativeSys, std.sys.Host, std.tasks.Tasks } {
@@ -238,13 +228,6 @@ priv fn time_copy(board: smallcast.Pasteboard, path: str, done: std.sync.Channel
     let _ = done.try_send(if copied { std.sys.Clock.now() - began } else { 0 })
 }
 
-priv fn watching(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Mac, Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    let board = own_board()
-    board.copy_text("something copied earlier")
-    board.watch(r.panel.window.host_handle())
-    rest(mut r, asks, finds, "hidden and watching the clipboard", 30)
-}
-
 priv fn measure_system(mut r: Rig) needs { Mac, Keys, ui.WindowHost, smallcast.NativeSys, std.sys.Host, std.tasks.Tasks } {
     let files = std.sys.Env.var("CHECK_FILES") ?? ""
     weigh("before the thumbnails")
@@ -254,5 +237,4 @@ priv fn measure_system(mut r: Rig) needs { Mac, Keys, ui.WindowHost, smallcast.N
         weigh("after the thumbnail of $file ($made, ${(std.sys.Clock.now() - began) / 1000} us)")
     }
     copy_big_picture(mut r)
-    Mac.release_board()
 }

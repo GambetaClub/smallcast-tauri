@@ -112,3 +112,12 @@ int32_t ck_icon_loaded(const uint8_t *bytes, size_t length, uint32_t slot, uint3
         return real < stand_in;
     }
 }
+
+void ck_mouse(uint32_t type, int32_t x, int32_t y, uint32_t flags) {
+    @autoreleasepool {
+        NSPoint at = NSMakePoint(x, panel().contentView.bounds.size.height - y);
+        [NSApp postEvent:[NSEvent mouseEventWithType:(NSEventType)type location:at modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
+                                        windowNumber:panel().windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]
+                 atStart:NO];
+    }
+}

@@ -3,15 +3,26 @@ namespace smallcast
 @derive(Copy, Eq)
 pub enum PasteError { NotAllowed, NoKey }
 
-pub fn can_paste() -> bool needs { NativeSys } { NativeSys.can_paste() != 0 }
-
-pub fn ask_to_paste() needs { NativeSys } { NativeSys.ask_to_paste() }
+/// Types ⌘V. The checks put another in its place, as this types into whatever the user has open.
+pub shareable service Typist { fn paste() fails { PasteError } }
 
 // Hide the panel first, or the keys go to the panel.
-pub fn paste() needs { NativeSys } fails { PasteError } {
-    match NativeSys.paste() {
-        0 => ()
-        1 => fail .NotAllowed
-        _ => fail .NoKey
+pub layer Typist.Keyboard: Typist needs { NativeSys } {
+    fn paste() fails { PasteError } {
+        match NativeSys.paste() {
+            0 => ()
+            1 => {
+                NativeSys.ask_to_paste()
+                fail .NotAllowed
+            }
+            _ => fail .NoKey
+        }
+    }
+}
+
+pub fn PasteError.text(e: PasteError) -> str {
+    match e {
+        .NotAllowed => "paste failed — grant Accessibility permission to smallcast in System Settings"
+        .NoKey => "paste failed — this keyboard layout has no V; the text is on the clipboard"
     }
 }

@@ -2,7 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 enum { LOOK_CHANGED = 0x5001, STATUS_CLICKED, MENU_PICKED };
-enum { MENU_OPEN = 1, MENU_QUIT = 2 };
+enum { MENU_OPEN = 1, MENU_QUIT = 2, MENU_PREFERENCES = 3 };
 
 @interface SmallcastApplication : NSApplication
 @end
@@ -24,7 +24,7 @@ int32_t sc_is_light(void) {
     return [look isEqualToString:NSAppearanceNameAqua];
 }
 
-@interface Watcher : NSObject <NSMenuItemValidation>
+@interface Watcher : NSObject
 @property uint64_t host;
 @property NSStatusItem *item;
 @property NSMenu *menu;
@@ -44,11 +44,6 @@ int32_t sc_is_light(void) {
 }
 - (void)picked:(NSMenuItem *)item {
     blood_ui_post_event(self.host, MENU_PICKED, 0, item.tag, 0);
-}
-- (void)showPreferences:(__unused id)sender {
-}
-- (BOOL)validateMenuItem:(NSMenuItem *)item {
-    return item.action != @selector(showPreferences:);
 }
 @end
 
@@ -102,7 +97,7 @@ static NSMenuItem *entry(NSString *title, SEL action, NSString *key, NSInteger t
 void sc_add_status_item(void) {
     watcher.menu = [NSMenu new];
     [watcher.menu addItem:entry(@"Open", @selector(picked:), @"", MENU_OPEN)];
-    [watcher.menu addItem:entry(@"Preferences…", @selector(showPreferences:), @",", 0)];
+    [watcher.menu addItem:entry(@"Preferences…", @selector(picked:), @",", MENU_PREFERENCES)];
     [watcher.menu addItem:NSMenuItem.separatorItem];
     [watcher.menu addItem:entry(@"Quit", @selector(picked:), @"q", MENU_QUIT)];
 
@@ -118,11 +113,13 @@ void sc_add_status_item(void) {
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
 }
 
-void sc_open_app(const uint8_t *path, size_t length) {
-    NSString *file = sc_string(path, length);
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:file]
-                                        configuration:NSWorkspaceOpenConfiguration.configuration
-                                    completionHandler:^(__unused NSRunningApplication *app, NSError *error) {
-                                        if (error) NSLog(@"could not open %@: %@", file, error);
-                                    }];
+// The shell sends its views only the left button.
+void sc_watch_right_clicks(uint64_t host, uint64_t event) {
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^(NSEvent *press) {
+        NSWindow *panel = (__bridge NSWindow *)blood_mac_nswindow(host);
+        if (press.window != panel) return press;
+        NSPoint at = press.locationInWindow;
+        blood_ui_post_event(host, event, 0, lround(at.x * 16), lround((panel.contentView.bounds.size.height - at.y) * 16));
+        return (NSEvent *)nil;
+    }];
 }

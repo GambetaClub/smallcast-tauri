@@ -2,6 +2,7 @@ namespace smallcast.check
 
 priv shareable extern service Keys {
     fn press(code: u32, flags: u32, character: u32) = "ck_press"
+    fn mouse(type: u32, x: i32, y: i32, flags: u32) = "ck_mouse"
     fn shortcut(number: u32) = "ck_shortcut"
     fn lose_focus() = "ck_lose_focus"
     fn on_screen() -> i32 = "ck_on_screen"
@@ -15,300 +16,104 @@ priv shareable extern service Keys {
     fn memory(peak: i32) -> u64 = "ck_memory"
 }
 
-priv layer smallcast.Launcher.Recorder(opened: view Mutex<Vec<str>>): smallcast.Launcher {
-    fn open(path: str) { opened.with { list => list.push(path.clone()) } }
+/// Counts the pastes and types nothing.
+priv layer smallcast.Typist.Counter: smallcast.Typist needs { Mac } {
+    fn paste() fails { smallcast.PasteError } { if Mac.paste() == 0 { fail .NotAllowed } }
 }
+
+priv bundle App = { smallcast.Front, Keys, Mac, std.sys.Stdio, std.sys.Fs }
 
 pub struct Rig {
     panel: smallcast.Panel
+    home: str
     failed: u64 = 0
 }
 
-priv const A: (u32, u32) = (0, 'a')
-priv const F: (u32, u32) = (3, 'f')
-priv const S: (u32, u32) = (1, 's')
+priv const EMPTY: u32 = 0
+priv const TYPED: u32 = 1
+priv const NOW: u32 = 2
+priv const CONTROL: u32 = 0x40000
+priv const COMMAND: u32 = 0x100000
+
 priv const DOWN: (u32, u32) = (125, 0xF701)
 priv const UP: (u32, u32) = (126, 0xF700)
 priv const ENTER: (u32, u32) = (36, 13)
 priv const ESCAPE: (u32, u32) = (53, 27)
 priv const BACKSPACE: (u32, u32) = (51, 127)
-priv const EMPTY: u32 = 0
-priv const TYPED: u32 = 1
-priv const NOW: u32 = 2
-priv const CONTROL: u32 = 0x40000
+priv const S: (u32, u32) = (1, 's')
 
 priv fn tap(key: (u32, u32)) needs { Keys } { Keys.press(key.0, 0, key.1) }
 
-priv fn name_of(p: smallcast.Panel, row: u64) -> str {
-    match p.palette.row(row) { .Some(app) => app.name.clone(), .None => "nothing" }
+priv fn command(key: (u32, u32)) needs { Keys } { Keys.press(key.0, COMMAND, key.1) }
+
+priv fn typed(text: str) needs { Keys } { Keys.commit(std.bytes.of_str(text)) }
+
+priv fn title_of(p: smallcast.Panel, row: u64) -> str {
+    match p.palette.launcher.row(row, p.palette.now) { .Some(r) => r.title, .None => "nothing" }
 }
 
-pub fn Rig.expect(
-    mut r: Rig,
-    asks: std.sync.Channel<()>,
-    finds: std.sync.Channel<Vec<smallcast.App>>,
-    what: str,
-    holds: |smallcast.Panel| -> bool,
-) needs { ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    let end = std.sys.Clock.now() + 2_000_000_000
+pub fn Rig.expect(mut r: Rig, desk: smallcast.Desk, what: str, holds: |smallcast.Panel| -> bool) needs { smallcast.Front, std.sys.Stdio } {
+    let began = std.sys.Clock.now()
+    let end = began + 8_000_000_000
     let held = holds(r.panel)
     while !held && std.sys.Clock.now() < end {
-        let _ = r.panel.turn(asks, finds, 20)
+        let _ = r.panel.turn(desk, 20)
         held = holds(r.panel)
     }
     if held {
-        std.sys.Stdio.eprintln("ok    $what")
+        let ms = (std.sys.Clock.now() - began) / 1_000_000
+        std.sys.Stdio.eprintln(if ms < 1500 { "ok    $what" } else { "ok    $what (after $ms ms)" })
     } else {
         r.failed += 1
-        let p = r.panel
-        std.sys.Stdio.eprintln("FAIL  $what: shown ${p.shown}, query \"${p.palette.query.value}\", row ${p.palette.selected} of ${p.palette.found.len()} is ${name_of(p, p.palette.selected)}")
+        let l = r.panel.palette.launcher
+        std.sys.Stdio.eprintln("FAIL  $what: shown ${r.panel.shown}, query \"${l.query}\", mode ${l.mode}, message \"${l.message}\", error \"${l.error}\", row ${l.selected} of ${l.len()} is ${title_of(r.panel, l.selected)}")
     }
 }
 
-priv fn script(
-    mut r: Rig,
-    asks: std.sync.Channel<()>,
-    finds: std.sync.Channel<Vec<smallcast.App>>,
-    opened: view Mutex<Vec<str>>,
-) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    r.expect(asks, finds, "the apps are found while the panel is hidden") { p => p.palette.apps.len() > 0 && !p.shown }
-    r.expect(asks, finds, "there is no Dock icon") { _ => Keys.has_dock_icon() == 0 }
-
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "the shortcut opens the panel") { p => p.shown && Keys.on_screen() == 1 }
-    for key in [S, A, F] { tap(key) }
-    r.expect(asks, finds, "typing saf puts Safari first") { p => p.palette.query.value == "saf" && name_of(p, 0) == "Safari" && p.palette.selected == 0 }
-    tap(ENTER)
-    r.expect(asks, finds, "Enter opens Safari and hides the panel") { p =>
-        !p.shown && Keys.on_screen() == 0 && opened.with { list => list.len() == 1 && list[0] == "/Applications/Safari.app" }
-    }
-
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "reopening gives an empty query") { p => p.shown && p.palette.query.value == "" && p.palette.selected == 0 }
-    tap(DOWN)
-    tap(DOWN)
-    r.expect(asks, finds, "arrow down moves the selection") { p => p.palette.selected == 2 }
-    tap(UP)
-    r.expect(asks, finds, "arrow up moves it back") { p => p.palette.selected == 1 }
-    Keys.press(45, CONTROL, 'n')
-    r.expect(asks, finds, "Control+N moves it down") { p => p.palette.selected == 2 }
-    tap(S)
-    r.expect(asks, finds, "typing selects the first row") { p => p.palette.query.value == "s" && p.palette.selected == 0 }
-    tap(ESCAPE)
-    r.expect(asks, finds, "Escape hides the panel") { p => !p.shown && Keys.on_screen() == 0 }
-
-    Keys.shortcut(smallcast.SHORTCUT)
-    tap(S)
-    r.expect(asks, finds, "a key sent right behind the shortcut is typed") { p => p.shown && p.palette.query.value == "s" }
-    Keys.compose("´")
-    Keys.commit("é")
-    r.expect(asks, finds, "a composed letter is typed once") { p => p.palette.query.value == "sé" }
-    r.expect(asks, finds, "no app matches it") { p => p.palette.found.len() == 0 }
-    Keys.lose_focus()
-    r.expect(asks, finds, "losing focus hides the panel") { p => !p.shown && Keys.on_screen() == 0 && p.palette.query.value == "" }
-
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "the shortcut opens it again") { p => p.shown }
-    Keys.shortcut(smallcast.SHORTCUT)
-    r.expect(asks, finds, "the shortcut hides an open panel") { p => !p.shown }
-    first_frame(mut r, asks, finds)
-    r.expect(asks, finds, "nothing else was opened") { _ => opened.with { list => list.len() == 1 } }
-}
-
-priv fn settle(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>, ms: u64) needs { ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock } {
+priv fn settle(mut r: Rig, desk: smallcast.Desk, ms: u64) needs { smallcast.Front } {
     let end = std.sys.Clock.now() + ms * 1_000_000
-    while std.sys.Clock.now() < end { let _ = r.panel.turn(asks, finds, 10) }
-}
-
-priv fn first_frame(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    Keys.shortcut(smallcast.SHORTCUT)
-    settle(mut r, asks, finds, 700)
-    let taken = Keys.picture(EMPTY)
-    for key in [S, A, F] { tap(key) }
-    settle(mut r, asks, finds, 700)
-    taken += Keys.picture(TYPED)
-    tap(ESCAPE)
-    r.expect(asks, finds, "a hidden panel drops its spare surfaces") { p => !p.shown && !p.spare }
-    Keys.shortcut(smallcast.SHORTCUT)
-    while !r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    taken += Keys.picture(NOW)
-    r.expect(asks, finds, "the first frame after a reopen is the empty panel") { _ => taken == 3 && Keys.difference(EMPTY, TYPED) > 10_000 && Keys.difference(EMPTY, NOW) < 1_000 }
-    for key in [S, A, F] { tap(key) }
-    settle(mut r, asks, finds, 100)
-    taken += Keys.picture(NOW)
-    r.expect(asks, finds, "the next frames are drawn at full size") { _ => taken == 4 && Keys.difference(TYPED, NOW) < 1_000 }
-    tap(ESCAPE)
-    r.expect(asks, finds, "Escape hides it again") { p => !p.shown }
-}
-
-priv fn rested(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    let opens: Vec<u64> = []
-    let keys: Vec<u64> = []
-    for _ in 0..40 {
-        while r.panel.spare { let _ = r.panel.turn(asks, finds, 50) }
-        settle(mut r, asks, finds, 100)
-        let began = std.sys.Clock.now()
-        Keys.shortcut(smallcast.SHORTCUT)
-        while !r.panel.shown || r.panel.window.has_pending_submit() { let _ = r.panel.turn(asks, finds, 100) }
-        opens.push(std.sys.Clock.now() - began)
-        settle(mut r, asks, finds, 50)
-        let pressed = std.sys.Clock.now()
-        tap(S)
-        while r.panel.palette.query.value.is_empty() || r.panel.window.has_pending_submit() { let _ = r.panel.turn(asks, finds, 100) }
-        keys.push(std.sys.Clock.now() - pressed)
-        tap(ESCAPE)
-        while r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    }
-    opens.sort()
-    keys.sort()
-    std.sys.Stdio.eprintln("open after a rest: p50 ${percentile(opens, 50)} us, p95 ${percentile(opens, 95)} us, worst ${percentile(opens, 100)} us")
-    std.sys.Stdio.eprintln("first key after a rest: p50 ${percentile(keys, 50)} us, p95 ${percentile(keys, 95)} us, worst ${percentile(keys, 100)} us")
-}
-
-priv fn icons(mut r: Rig, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<smallcast.App>>) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    Keys.shortcut(smallcast.SHORTCUT)
-    while !r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    let loaded: u64 = 0
-    let count = r.panel.palette.found.len()
-    for row in 0..count {
-        let top = smallcast.SEARCH_H + smallcast.LIST_GAP + row.to_f32() * smallcast.ROW_H - r.panel.palette.offset + (smallcast.ROW_H - smallcast.ICON) / 2.0
-        if Keys.picture(NOW) == 1 && r.panel.palette.row(row) is .Some(app) {
-            if Keys.icon_loaded(std.bytes.of_str(app.path), NOW, 20, top.to_u32(), smallcast.ICON.to_u32()) == 1 {
-                loaded += 1
-            } else {
-                std.sys.Stdio.eprintln("no icon yet: ${app.path}")
-            }
-        }
-        tap(DOWN)
-        settle(mut r, asks, finds, 10)
-    }
-    std.sys.Stdio.eprintln("icons loaded: $loaded of $count")
-    if loaded < count { r.failed += 1 }
-}
-
-priv fn weigh(what: str) needs { Keys, std.sys.Stdio } {
-    std.sys.Stdio.eprintln("memory $what: ${Keys.memory(0) / 1024} KB, peak ${Keys.memory(1) / 1024} KB")
-}
-
-priv fn percentile(sorted: Vec<u64>, percent: u64) -> u64 { sorted[(sorted.len() - 1) * percent / 100] / 1000 }
-
-priv fn measure(
-    mut r: Rig,
-    asks: std.sync.Channel<()>,
-    finds: std.sync.Channel<Vec<smallcast.App>>,
-) needs { Keys, Mac, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    weigh("at the start")
-    r.expect(asks, finds, "the apps are found") { p => p.palette.apps.len() > 0 }
-    weigh("with the apps found")
-    let opens: Vec<u64> = []
-    for round in 0..20 {
-        if round < 3 { weigh("before open ${round + 1}") }
-        let began = std.sys.Clock.now()
-        Keys.shortcut(smallcast.SHORTCUT)
-        while !r.panel.shown || r.panel.window.has_pending_submit() { let _ = r.panel.turn(asks, finds, 100) }
-        opens.push(std.sys.Clock.now() - began)
-        if round < 2 { std.sys.Stdio.eprintln("open ${round + 1}: ${opens[round] / 1000} us") }
-        for _ in 0..r.panel.palette.found.len() {
-            tap(DOWN)
-            let _ = r.panel.turn(asks, finds, 100)
-        }
-        r.expect(asks, finds, "every app was selected") { p => p.palette.selected + 1 == p.palette.found.len() }
-        tap(ESCAPE)
-        while r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    }
-    weigh("after 20 opens")
-    rested(mut r, asks, finds)
-    opens.sort()
-    std.sys.Stdio.eprintln("open to frame: p50 ${percentile(opens, 50)} us, p95 ${percentile(opens, 95)} us, 20 opens")
-
-    Keys.shortcut(smallcast.SHORTCUT)
-    while !r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    let times: Vec<u64> = Vec.with_capacity(320)
-    let allocations: Vec<u64> = Vec.with_capacity(320)
-    for round in 0..45 {
-        for key in [S, A, F, BACKSPACE, BACKSPACE, BACKSPACE, DOWN, UP] {
-            for _ in 0..3 { let _ = r.panel.turn(asks, finds, 10) }
-            let rev = r.panel.palette.query.rev
-            let selected = r.panel.palette.selected
-            let before = std.perf.heap_allocs()
-            let began = std.sys.Clock.now()
-            tap(key)
-            while (r.panel.palette.query.rev == rev && r.panel.palette.selected == selected) || r.panel.window.has_pending_submit() { let _ = r.panel.turn(asks, finds, 100) }
-            let took = std.sys.Clock.now() - began
-            let made = std.perf.heap_allocs() - before
-            if round >= 5 {
-                times.push(took)
-                allocations.push(made * 1000)
-            }
-        }
-    }
-    times.sort()
-    allocations.sort()
-    std.sys.Stdio.eprintln("key to frame: p50 ${percentile(times, 50)} us, p95 ${percentile(times, 95)} us, worst ${percentile(times, 100)} us, ${times.len()} keys")
-    std.sys.Stdio.eprintln("allocations per key: p50 ${percentile(allocations, 50)}, worst ${percentile(allocations, 100)}")
-    std.sys.Stdio.eprintln("SHOWN")
-    weigh("just shown")
-    rest(mut r, asks, finds, "shown and idle", 5)
-    tap(ESCAPE)
-    while r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
-    std.sys.Stdio.eprintln("HIDDEN")
-    rest(mut r, asks, finds, "hidden and idle", 30)
-    watching(mut r, asks, finds)
-    icons(mut r, asks, finds)
-}
-
-priv fn rest(
-    mut r: Rig,
-    asks: std.sync.Channel<()>,
-    finds: std.sync.Channel<Vec<smallcast.App>>,
-    what: str,
-    seconds: u64,
-) needs { Keys, Mac, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
-    let began = std.sys.Clock.now()
-    let cpu = Keys.cpu_ns()
-    let wakeups = Mac.wakeups()
-    let turns: u64 = 0
-    loop {
-        let spent = (std.sys.Clock.now() - began) / 1_000_000
-        if spent >= seconds * 1000 { break }
-        let _ = r.panel.turn(asks, finds, seconds * 1000 - spent)
-        turns += 1
-    }
-    weigh(what)
-    std.sys.Stdio.eprintln("$what: ${(Keys.cpu_ns() - cpu) / 1000} us of CPU in $seconds s, $turns turns, ${Mac.wakeups() - wakeups} wakeups")
+    while std.sys.Clock.now() < end { let _ = r.panel.turn(desk, 10) }
 }
 
 pub fn main() -> u8 {
-    let opened: Mutex<Vec<str>> = Mutex.new([])
-    let failed = provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, smallcast.NativeSys, Keys, Mac, smallcast.Launcher.Recorder(opened) } {
-        let rig = Rig { panel: smallcast.Panel.create() }
+    let failed = provide { std.sys.Host, std.tasks.PoolTasks, std.sys.ProcSys, ui.WindowHost, smallcast.NativeSys, rank.Libm, Keys, Mac, smallcast.Typist.Counter } {
+        smallcast.NativeSys.make_app()
+        Mac.guard()
+        let home = std.sys.Env.var("HOME") ?? ""
+        let folder = std.path.join(home, "Library/Application Support/smallcast-blood")
+        let board = own_board()
+        let rig = Rig { panel: smallcast.Panel.create(smallcast.load_recents(folder), smallcast.load_zoom(folder), board), home: home.clone() }
         if !rig.panel.take_shortcut() {
             std.sys.Stdio.eprintln("FAIL  Control+Option+Space is taken")
             rig.failed += 1
         }
         let host = rig.panel.window.host_handle()
-        let home = std.sys.Env.var("HOME") ?? ""
         let measuring = std.os.args().contains("measure")
-        let asks: std.sync.Channel<()> = std.sync.Channel.new(1)
-        let finds: std.sync.Channel<Vec<smallcast.App>> = std.sync.Channel.unbounded()
-        let _ = asks.try_send(())
+        if !measuring { system_functions(mut rig, board) }
+        let desk = smallcast.Desk.new(home, host, board)
         scope {
-            let scan = fork { smallcast.scan_apps(asks, finds, host, home) }
+            let workers = fork { smallcast.work(desk, folder) }
+            rig.panel.begin(desk)
             if measuring {
-                measure(mut rig, asks, finds)
+                measure(mut rig, desk, board)
                 measure_system(mut rig)
             } else {
-                script(mut rig, asks, finds, opened)
-                system_functions(mut rig, asks, finds)
+                script(mut rig, desk)
+                lists(mut rig, desk)
+                asking(mut rig, desk)
+                trouble(mut rig, desk)
             }
-            asks.close()
-            std.tasks.Task.join_ok(move scan)
+            let began = std.sys.Clock.now()
+            desk.close()
+            std.tasks.Task.join_ok(move workers)
+            let took = (std.sys.Clock.now() - began) / 1_000_000
+            note(mut rig, took < 500, "the workers end at once, also with a program that hangs ($took ms)")
         }
-        std.sync.Channel.release(move asks)
-        std.sync.Channel.release(move finds)
+        if !measuring { afterwards(mut rig, folder) }
+        smallcast.Desk.release(move desk)
         rig.panel.window.close()
+        Mac.release_board()
         rig.failed
     }
-    let _ = Mutex.into_inner(move opened)
     if failed == 0 { 0 } else { 1 }
 }

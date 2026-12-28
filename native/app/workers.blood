@@ -1,0 +1,131 @@
+namespace smallcast
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns / 1_000_000, 0).to_u64() }
+
+/// Every worker, until the desk closes: what is still to be saved is saved then, and a program that hangs is stopped.
+pub fn work(desk: Desk, folder: str) needs { Work, rank.Libm, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let others = fork { serve_all(desk) }
+        keep(desk, folder)
+        std.tasks.Task.cancel(move others)
+    }
+}
+
+priv fn serve_all(desk: Desk) needs { Work, std.tasks.Tasks } {
+    let _ = all {
+        serve(desk, desk.scripts)
+        serve(desk, desk.screenshots)
+        serve_newest(desk, desk.files)
+        serve_newest(desk, desk.lists)
+        serve_newest(desk, desk.first_issues)
+        run_errands(desk)
+        load_looks(desk)
+    }
+}
+
+/// Runs every request in turn.
+priv fn serve(desk: Desk, jobs: std.sync.Channel<launcher.Request>) needs { Work } {
+    while (try jobs.recv()) is .Ok(request) { desk.reply(.Step(answer(desk, request))) }
+}
+
+/// Runs only the newest request: the next one stops the program of the one before.
+priv fn serve_newest(desk: Desk, jobs: std.sync.Channel<launcher.Request>) needs { Work } {
+    let next = try jobs.recv()
+    while move next is .Ok(first) {
+        let request = newest(jobs, move first)
+        next = until_next(jobs) { => look_up(desk, request) }
+    }
+}
+
+priv fn until_next<T>(jobs: std.sync.Channel<T>, job: || -> ()) -> Result<T, std.sync.ChannelClosed> needs { std.tasks.Tasks } {
+    scope {
+        let work = fork { job() }
+        let later = try jobs.recv()
+        std.tasks.Task.cancel(move work)
+        later
+    }
+}
+
+priv fn newest<T>(jobs: std.sync.Channel<T>, move first: T) -> T {
+    while jobs.try_recv() is .Ok(newer) { first = newer }
+    first
+}
+
+priv fn look_up(desk: Desk, request: launcher.Request) needs { Work } {
+    let found = answer(desk, request)
+    if !std.tasks.scope_cancelled() { desk.reply(.Step(found)) }
+}
+
+priv fn run_errands(desk: Desk) needs { Work } {
+    while (try desk.errands.recv()) is .Ok(errand) {
+        match errand {
+            .Ask { request } => desk.reply(.Step(answer(desk, request)))
+            .Icons { ink, zoom } => desk.reply(.Icons(draw_icons(ink, zoom)))
+        }
+    }
+}
+
+priv fn load_looks(desk: Desk) needs { Work } {
+    let next = try desk.looks.recv()
+    while move next is .Ok(first) {
+        let look = newest(desk.looks, move first)
+        next = until_next(desk.looks) { => load_look(desk, look) }
+    }
+}
+
+priv fn load_look(desk: Desk, look: Look) needs { Work } {
+    if look.body is .Some(path) { desk.reply(.Body { path: path.clone(), text: store.skill_body(path) ?? "" }) }
+    for want in look.pictures {
+        if std.tasks.scope_cancelled() { return }
+        desk.reply(.Picture { path: want.path.clone(), large: want.large, picture: thumbnail(want.path, want.side) })
+    }
+}
+
+priv fn answer(desk: Desk, request: launcher.Request) -> launcher.Input needs { Work } {
+    let number = number_of(request)
+    try { find(desk, number, request)? } catch {
+        live.Failed { why } => .Failed { number, why }
+        live.BadTarget { target } => .Failed { number, why: "cannot open $target" }
+        live.BadId { .. } => .Failed { number, why: "this container has no usable name" }
+        NotCopied { path } => .Failed { number, why: "could not read $path" }
+        std.sys.IoError { kind, path } => .Failed { number, why: "$path: $kind" }
+        std.Malformed { .. } => .Failed { number, why: "this file is no text" }
+    }
+}
+
+priv fn find(desk: Desk, number: u64, request: launcher.Request) -> launcher.Input
+    needs { Work } fails { live.Failed, live.BadTarget, live.BadId, NotCopied, std.sys.IoError, std.Malformed } {
+    match request {
+        .SearchFiles { search, .. } => return .Files { number, files: live.search_files(desk.home, search) }
+        .LoadScreenshots { limit, .. } => {
+            let roots = live.screenshot_dirs(desk.home, desk.places.with { p => p.screenshots.clone() })
+            if roots.is_empty() { return .Files { number, files: [] } }
+            return .Files { number, files: live.search_files(desk.home, live.FileSearch { category: .Screenshot, roots, newest_first: true, limit }) }
+        }
+        .LoadSkills { .. } => return .Skills { number, skills: store.list_skills(desk.home) }
+        .LoadAgents { .. } => return .Agents { number, agents: live.list_agents() }
+        .LoadServers { .. } => return .Servers { number, servers: live.list_vite() }
+        .LoadContainers { .. } => return .Containers { number, containers: live.list_containers() }
+        .LoadPullRequests { .. } => return .PullRequests { number, pull_requests: live.list_pull_requests(desk.repos())? }
+        .SearchIssues { query, .. } => return .Issues { number, issues: live.search_issues(query, desk.repos())? }
+        .LoadAssignedIssues { .. } => return .Issues { number, issues: live.list_assigned_issues()? }
+        .RunApp { path, .. } | .OpenFile { path, .. } => live.perform([live.open_file(path)?])?
+        .RevealFile { path, .. } => live.perform([live.reveal_file(path)?])?
+        .OpenUrl { url, .. } => live.perform([live.open_url(url)?])?
+        .OpenPane { pane, .. } => live.perform([live.open_settings(pane)?])?
+        .OpenQuicklink { url, answers, open_in, .. } => {
+            let browser: live.Browser = match open_in { .DefaultBrowser => .Default, .Chrome => .Chrome, .Safari => .Safari }
+            live.perform([live.open_quicklink(url, answers, browser)?])?
+        }
+        .ActivateAgent { terminal, tty, .. } => live.perform(live.activate(terminal, tty))?
+        .OpenShell { container, .. } => live.perform([live.container_shell(container, live.preferred_terminal())?])?
+        .OpenLogs { container, .. } => live.perform([live.container_logs(container, live.preferred_terminal())?])?
+        .System { action, .. } => live.perform([live.system_action(action)])?
+        .CopyImage { path, .. } => desk.board.copy_picture(path)?
+        .CopySkill { path, .. } => desk.board.copy_text(store.skill_body(path)?)
+        _ => ()
+    }
+    .Done(number)
+}
+
+priv fn Desk.repos(d: Desk) -> Vec<str> { d.places.with { p => p.repos.clone() } }
