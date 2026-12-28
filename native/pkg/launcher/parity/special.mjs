@@ -5,7 +5,6 @@ import { Random, World } from "./world.mjs";
 const NOW = 1_798_500_000_000;
 const QUIET = ["get_active_theme", "recommend_score", "plugin:updater|check"];
 
-/// The original and ours side by side, each with its own open requests, so that they may differ.
 class Case {
   constructor(ours, commands) {
     this.ours = ours;
@@ -57,7 +56,6 @@ class Case {
   hide() { return this.both(() => this.old.act(() => window.dispatchEvent(new window.Event("blur"))), { is: "Hidden" }); }
   type(text) { return this.both(() => this.old.type(text), { is: "Query", text }); }
   key(key, mods = {}) { return this.both(() => this.old.key(key, mods), { is: "Key", key, ...mods }); }
-  point(row) { return this.both(() => this.old.point(row), { is: "Pointed", row }); }
   chip() { return this.both(() => this.old.click(document.querySelector(".filter-chip")), { is: "ChipClosed" }); }
   back() { return this.both(() => this.old.key("Escape", {}, document.querySelector(".palette")), { is: "Back" }); }
 
@@ -71,7 +69,6 @@ class Case {
     }
   }
 
-  // The newest open request of a sort, or the one at `at` counted from the oldest.
   async old_gets(command, answer, at = -1) {
     const call = this.calls.filter((c) => c.open && c.command === command).at(at);
     if (!call) throw new Difference(`the original has no open ${command}`);
@@ -87,7 +84,6 @@ class Case {
     await this.tell({ number: request.number, ...(input instanceof Error ? { is: "Failed", why: input.message } : input) });
   }
 
-  // `list` is what the original calls and we ask for, answered with the same rows.
   async rows(list, rows, at = -1) {
     const [command, name, is, key] = {
       clipboard: ["list_clipboard", "LoadClipboard", "Clipboard", "clipboard"], files: ["search_files", "SearchFiles", "Files", "files"], prs: ["github_list_prs", "LoadPullRequests", "PullRequests", "pull_requests"],
@@ -120,7 +116,6 @@ class Case {
   asked(name) { return this.requests.filter((r) => r.is === name).length; }
   titles() { return [this.seen.rows.map((r) => r.title), this.state.rows.map((r) => r[0])]; }
 
-  // What each side shows or did, both of which the case knows.
   differ(what, old, ours, [gotOld, gotOurs]) {
     same(`${what}: the original no longer does this`, old, gotOld);
     same(what, ours, gotOurs);
@@ -178,6 +173,20 @@ const CASES = {
     await c.rows("issues", [pull(1, "found")]);
     await c.rows("issues", [pull(2, "any other")], 0);
     c.differ("issues", ["any other"], ["found"], c.titles());
+  },
+  async clips_come_after_one_is_deleted(c) {
+    const [gone, kept] = [clip("1", "gone"), clip("2", "kept")];
+    await c.open(true);
+    await c.rows("clipboard", [gone, kept]);
+    await c.hide();
+    await c.open();
+    await c.run("Show Clipboard History");
+    await c.key("Backspace", { meta: true });
+    await c.old_gets("delete_clipboard", null);
+    await c.ours_get("DeleteClipboard", ok);
+    await c.rows("clipboard", [kept]);
+    await c.rows("clipboard", [gone, kept], 0);
+    c.differ("clips", ["gone", "kept"], ["kept"], c.titles());
   },
   async screenshots_come_after_leaving(c) {
     await c.open();

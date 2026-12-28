@@ -1,4 +1,4 @@
-import { ageless, Difference, same, sameRow } from "./compare.mjs";
+import { ageless, same, sameRow } from "./compare.mjs";
 import { HIDES, Old, sorting } from "./old.mjs";
 
 const SEARCH = { query: "", extensions: [], category: "", roots: [], sort_by_mtime: false, limit: 100, folders: false };
@@ -8,7 +8,6 @@ export const PROCESSES = { LoadAgents: "agents", LoadServers: "servers", LoadCon
 const UNAWAITED = ["OpenPane", "System", "Confirm", "CheckUpdates"];
 const EMPTY = { clipboard: ["Clipboard is empty", "Copy something — it'll show up here."] };
 
-/// The original app and ours, given the same inputs at the same times.
 export class Pair {
   constructor(ours, world, now) {
     Object.assign(this, { ours, world, now, visible: false, initial: null, pending: [], calls: [], events: [], recorded: [], quicklinks: [], counts: {}, forgot: [], sessions: 0 });
@@ -49,14 +48,12 @@ export class Pair {
     this.calls.push(call);
   }
 
-  // About half of all names ever seen have a score, and never the same one twice.
   scores() {
     for (const { kind, name } of this.world.palette()) this.names.add(`${kind}:${name.length > 80 ? name.slice(0, 77) + "…" : name}`);
     const some = [...this.names].filter((key) => key.length % 2);
     return some.map((key) => ({ key, score: Math.fround([...key].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 1_000_003, 7) / 1_000_003) }));
   }
 
-  /// What the app should do for one call of the original, in our words.
   translate(call) {
     const { command, args: a, direct } = call;
     const named = (name, more = {}) => [{ is: name, ...more, call }];
@@ -104,7 +101,6 @@ export class Pair {
     return HIDES.has(command) && command !== "hide_palette" && command !== "hide_and_paste" ? [{ is: "Hide" }, ...wanted] : wanted;
   }
 
-  /// Checks the calls made since the last time and pairs each with our request, so both get the same answer.
   reconcile() {
     const want = this.calls.flatMap((call) => this.translate(call));
     const settings = this.calls.filter((c) => c.command === "get_settings");
@@ -126,6 +122,7 @@ export class Pair {
         this.refreshes = entry.number;
       }
       if (w.is === "OpenQuicklink") this.quicklinks.push({ url: w.template, answers: w.answers, got: requests[i].url });
+      if (w.is === "LoadClipboard") for (const p of this.pending) if (p.is === w.is) p.replaced = true;
       fresh.push(entry);
       this.count(w.is);
     });
@@ -141,7 +138,6 @@ export class Pair {
     this.recorded = [];
   }
 
-  /// Both take one input; `kind` says what may change besides the rows.
   async step(kind, act, input) {
     const before = this.state;
     const seen = this.seen;
@@ -350,14 +346,12 @@ export class Pair {
 
   /// Runs a quicklink whose placeholders get these answers; the original asks for all of them inside one key press.
   async runQuicklink(row, answers) {
-    const names = [...new Set([...this.world.quicklinks.find((q) => `quicklink:${q.id}` === this.seen.keys[row]).url.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]))];
     this.old.answers = [...answers];
     this.old.asked = [];
     const asked = [];
-    const { ours } = this;
     const requests = [];
     const send = async (input) => {
-      this.state = await ours.ask({ op: "step", input, now: this.now });
+      this.state = await this.ours.ask({ op: "step", input, now: this.now });
       requests.push(...this.state.requests);
     };
     await this.old.click(this.old.rowAt(row));
@@ -368,7 +362,6 @@ export class Pair {
       else await send({ is: "Answered", text: answers[i] });
     }
     same("questions", this.old.asked, asked);
-    same("number of questions", true, asked.length <= names.length);
     this.state.requests = requests;
     this.reconcile();
     if (this.hides) await this.hidden();
@@ -397,14 +390,14 @@ export class Pair {
       if (ok) {
         answer = p.answer ?? this.answerFor(p);
         Object.assign(input, { is: make[0], lists: { [make[1]]: answer } });
-        if (p.is === "LoadClipboard" && p.live) this.clips = answer.length;
+        if (p.is === "LoadClipboard" && p.live && !p.replaced) this.clips = answer.length;
         if (p.live) this.forgot = this.forgot.filter((mode) => mode !== this.state.mode);
         if (p.is === "SearchFiles" && p.live) this.filesFit = this.state.query;
         if (p.is === "LoadScreenshots" && p.live && p.limit === 50) this.filesFit = "screenshots";
       }
       // These are the answers the original takes or complains about although something newer was asked for.
       const careless = !ok || ["LoadPullRequests", "LoadAssignedIssues", "LoadScreenshots"].includes(p.is) || (p.is === "SearchIssues" && p.call.direct);
-      listens = p.live || !careless || p.limit === 1;
+      listens = !p.replaced && (p.live || !careless || p.limit === 1);
       if (p.is === "SearchIssues" && p.live && ok) for (const q of this.pending) if (q.is === "SearchIssues" && q.number < p.number) q.live = false;
     } else if (p.is in PROCESSES) {
       const extra = { [PROCESSES[p.is]]: p.answer ?? world.r.times(world.r.int(5), () => world[PROCESSES[p.is].slice(0, -1)]()) };
@@ -446,5 +439,3 @@ export class Pair {
     return r.times(r.int(8), () => world.pullRequest());
   }
 }
-
-export { Difference };

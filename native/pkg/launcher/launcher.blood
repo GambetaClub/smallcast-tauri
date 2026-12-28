@@ -106,7 +106,6 @@ fn Mode.slot(m: Mode) -> u64 {
     }
 }
 
-/// The rows, whose text is made one at a time by `row`.
 pub fn Launcher.len(l: Launcher) -> u64 { l.results.rows.len() }
 
 pub fn Launcher.item(l: Launcher, row: u64) -> Option<Item> {
@@ -132,7 +131,6 @@ pub fn Launcher.next_tick(l: Launcher) -> Option<u64> {
     next
 }
 
-/// Takes one input and adds what the app must do to `out`.
 pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: Vec<Request>) needs { rank.Libm } {
     l.expire(now_ms, mut out)
     match move input {

@@ -1,6 +1,5 @@
 namespace launcher
 
-/// What the list shows. Every mode but `All` has a chip that closes it.
 @derive(Copy, Eq, std.Show)
 pub enum Mode {
     All, Snippets, Quicklinks, Clipboard, Files, Screenshots, Skills, Agents, Servers, Containers, PullRequests, Issues, AssignedIssues
@@ -22,7 +21,6 @@ fn Mode.kind(m: Mode) -> Option<rank.Kind> {
     }
 }
 
-/// The chip's text, empty for `All`.
 pub fn Mode.label(m: Mode) -> str {
     match m {
         .All => "",

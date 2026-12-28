@@ -124,7 +124,6 @@ export class World {
     return { repo: `example/${this.word()}`, number, title: this.name(4), author: this.r.pick(["", "someone"]), url: `https://github.com/example/x/${number}`, created_at: "", labels: [], is_draft: this.r.chance(0.3), assignees: [] };
   }
 
-  // A few items come, go or get another name between two refreshes.
   change() {
     const { r } = this;
     for (const [list, make] of [["snippets", "snippet"], ["quicklinks", "quicklink"], ["apps", "app"]]) {

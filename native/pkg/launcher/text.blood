@@ -82,7 +82,6 @@ priv fn after_dot(s: str) -> str { if s.is_empty() { "" } else { " · $s" } }
 
 pub struct Answer { pub name: str, pub text: str }
 
-/// The names in `{…}`, each once.
 priv fn placeholders(url: str) -> Vec<str> {
     let out: Vec<str> = []
     let at: u64 = 0

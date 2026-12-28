@@ -2,7 +2,6 @@ namespace launcher
 
 pub struct Empty { pub title: str, pub hint: str }
 
-/// What stands in the list's place when there are no rows.
 pub fn Launcher.empty(l: Launcher) -> Empty {
     if l.mode == .Clipboard && l.lists.clipboard.is_empty() {
         return Empty { title: "Clipboard is empty", hint: "Copy something — it'll show up here." }
@@ -14,7 +13,6 @@ pub fn Launcher.empty(l: Launcher) -> Empty {
     }
 }
 
-/// The question about the item that waits to be deleted, empty when there is none.
 pub fn Launcher.delete_question(l: Launcher) -> str {
     let .Some(p) = l.pending_delete else { return "" }
     "Delete ${p.name}? Press ⌘⌫ again to confirm, esc to cancel."

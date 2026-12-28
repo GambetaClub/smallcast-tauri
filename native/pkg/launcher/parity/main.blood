@@ -2,7 +2,11 @@ namespace launcher.parity
 
 priv struct Session { launcher: launcher.Launcher, out: Vec<launcher.Request> }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.NotFound, std.Malformed } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.json.Bad, std.NotFound, std.Malformed } {
+    if std.os.args().contains("bench") {
+        provide { rank.Libm } { measure()? }
+        return
+    }
     let first: Vec<launcher.Request> = []
     let session = Session { launcher: provide { rank.Libm } { launcher.Launcher.new("", rank.Recents {}, 0, mut first) }, out: [] }
     let input = std.bytes.Bytes.new()

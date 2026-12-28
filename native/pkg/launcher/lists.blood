@@ -17,7 +17,6 @@ pub struct Lists {
     pub issues: Vec<live.Issue> = []
 }
 
-/// Where a row's data is: a place in the list of its kind.
 @derive(Copy, Eq, std.Show)
 pub enum Item {
     Calc

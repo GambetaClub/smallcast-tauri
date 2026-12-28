@@ -5,7 +5,6 @@ priv enum Outcome { Filter, Executed, Cancelled }
 
 priv enum Next { Nothing, Paste, PasteSoon, LoadLists, LoadClipboard, CopyLatest, Confirmed { action: live.SystemAction } }
 
-// What the analytics say about one row that was run.
 priv struct Execution {
     session: Session
     kind: str

@@ -58,7 +58,6 @@ class Player {
     const why = p.back || p.is in PROCESSES || (p.is === "CopyText" && p.call.command === "write_text") ? "" : fails(r, ++this.failures);
     if (p.is === "LoadLists" && !why) pair.world.change();
     if (p.is === "LoadClipboard" && r.chance(0.3)) pair.world.copy();
-    this.log?.push(`   ${p.is}${p.number} ${p.live} ${why}`);
     await pair.deliver(p, !why, why && (r.chance(0.3) ? `${why} ünï` : why));
   }
 
@@ -108,19 +107,15 @@ class Player {
     const name = world.name();
     await old.type(name, document.querySelector("#form-name"));
     const field = document.querySelector("#form-text, #form-url");
-    const text = field.tagName === "TEXTAREA" ? Object.getPrototypeOf(field) : null;
     const value = snippet ? "new text" : "https://new.example.com/{x}";
-    if (text || field) await old.type(value, field);
+    await old.type(value, field);
     const item = { ...(snippet ? world.snippet() : world.quicklink()), name, ...(snippet ? { text: value, sensitive: false } : { url: value, open_in: "default_browser" }) };
     const list = snippet ? "snippets" : "quicklinks";
+    delete item.keyword;
     if (view === "edit") {
       item.id = kind;
-      delete item.keyword;
-      if (world[list].some((x) => x.id === kind)) world[list] = world[list].map((x) => (x.id === kind ? { ...item } : x));
-    } else {
-      delete item.keyword;
-      world[list] = [...world[list], item];
-    }
+      world[list] = world[list].map((x) => (x.id === kind ? item : x));
+    } else world[list] = [...world[list], item];
     const record = old.record;
     old.record = (call) => (/^(create|update)_/.test(call.command) ? call.resolve(item) : record(call));
     await pair.step("form", () => old.key("Enter", { meta: true }, field), { is: "Saved" });
@@ -169,7 +164,6 @@ class Player {
     const name = r.weighted(weights);
     this.last = name;
     pair.count(`step ${name}`);
-    this.log?.push(`${name} ${state.mode} “${state.query}” ${selected} ${pair.pending.map((p) => p.is + p.number)}`);
     await actions[name]();
   }
 
@@ -179,7 +173,6 @@ class Player {
     const name = r.weighted({ back: 5, save: form ? 6 : 0, deliver: 3, wait: 1, blur: 1 });
     this.last = `elsewhere ${name}`;
     pair.count(`step ${this.last}`);
-    this.log?.push(this.last);
     if (name === "back") {
       const back = pair.pending.find((p) => p.back);
       return back ? pair.deliver(back, true) : pair.back();
@@ -195,7 +188,6 @@ class Player {
     const name = r.weighted({ open: 6, clipboard: 3, preferences: 0.3, deliver: 5, wait: 2 });
     this.last = `away ${name}`;
     pair.count(`step ${this.last}`);
-    this.log?.push(this.last);
     if (name === "open") return pair.open(false);
     if (name === "clipboard") return pair.open(true);
     if (name === "preferences") return pair.openPreferences();
@@ -224,13 +216,12 @@ export async function session(seed, ours, commands) {
   const recents = r.times(r.int(8), (i) => ({ key: r.pick(known), at_ms: now - 1000 * (i + 1) })).filter((x, i, all) => all.findIndex((y) => y.key === x.key) === i);
   const pair = new Pair(ours, world, now);
   const player = new Player(pair, r);
-  if (process.env.TRACE) player.log = [];
   let failure = null;
   try {
     await pair.start(recents);
     await player.play();
   } catch (e) {
-    failure = `session ${seed}, step ${player.at} (${player.last}), ${pair.state?.mode} “${pair.state?.query}”: ${e instanceof Difference ? e.message : e.stack}\n${player.log?.join("\n") ?? ""}`;
+    failure = `session ${seed}, step ${player.at} (${player.last}), ${pair.state?.mode} “${pair.state?.query}”: ${e instanceof Difference ? e.message : e.stack}`;
   }
   try {
     await pair.stop();

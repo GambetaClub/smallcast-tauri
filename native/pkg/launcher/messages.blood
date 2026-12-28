@@ -24,10 +24,8 @@ pub enum Input {
     MenuClosed
     ChipClosed
     ErrorClosed
-    /// The text for the placeholder the view asks for.
     Answered { text: str }
     Back
-    /// The form has saved its item.
     Saved
     Tick
 

@@ -11,7 +11,6 @@ pub enum Icon {
     Kind { mark: Mark }
 }
 
-/// The small picture on the right, which stands for the badge.
 @derive(Copy, Eq, std.Show)
 pub enum Mark {
     Command, App, Snippet, Sensitive, Quicklink, Agent, Vite, Docker, Logs, Clipboard, Image, Folder, Pdf, File, Skill, Calc,
