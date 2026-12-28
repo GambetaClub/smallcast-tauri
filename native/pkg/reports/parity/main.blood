@@ -1,0 +1,247 @@
+namespace reports.parity
+
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound } {
+    let sessions = std.json.Value.parse(std.sys.Fs.read_text(std.os.args()[0])?)?
+    for i in 0..sessions.len() { std.sys.Stdio.write_out("${play(sessions.at(i)?)?.encode()}\n")? }
+}
+
+priv struct Answer { at: u64, call: str, reply: std.json.Value }
+
+priv struct App {
+    reports: reports.Reports
+    session: std.json.Value
+    due: Vec<Answer> = []
+    calls: Vec<std.json.Value> = []
+}
+
+priv fn play(session: std.json.Value) -> std.json.Value needs { std.sys.Clock } fails { std.NotFound } {
+    let app = App { reports: reports.Reports.new(text(session, "log_path")), session: session.clone() }
+    let shots: Vec<std.json.Value> = []
+    let events = session.get("events")?
+    for i in 0..events.len() {
+        let event = events.at(i)?
+        let at = count(event, "at") ?? 0
+        app.run_until(at)?
+        let does = text(event, "do")
+        if does == "shot" { shots.push(shot(app.reports)) } else { app.perform(does, text(event, "what"), at)? }
+    }
+    object([("calls", list(app.calls)), ("shots", list(shots))])
+}
+
+priv fn App.run_until(mut app: App, at: u64) needs { std.sys.Clock } fails { std.NotFound } {
+    loop {
+        let next = at
+        let answer: Option<u64> = .None
+        for i in 0..app.due.len() {
+            if app.due[i].at < next {
+                next = app.due[i].at
+                answer = .Some(i)
+            }
+        }
+        if app.reports.next_tick() is .Some(tick) && tick < next {
+            app.send(.Tick, tick)?
+            continue
+        }
+        let .Some(i) = answer else { return }
+        let a = app.due.remove(i)?
+        app.send(reply_message(a.call, a.reply)?, next)?
+    }
+}
+
+priv fn App.perform(mut app: App, does: str, what: str, at: u64) needs { std.sys.Clock } fails { std.NotFound } {
+    if does == "open" {
+        app.send(.Open(if what == "help" { .Help } else if what == "stats" { .Stats } else { .Analytics }), at)?
+    } else if does == "close" { app.send(.Close, at)? } else { app.click(what, at)? }
+    if does == "clear" { app.click(text(app.session, "confirm"), at)? }
+}
+
+priv fn App.click(mut app: App, label: str, at: u64) needs { std.sys.Clock } fails { std.NotFound } {
+    let .Some(page) = app.reports.page() else { return }
+    let buttons: Vec<reports.Button> = []
+    match move page.body {
+        .Help { .. } => ()
+        .Notice { buttons: all, .. } => buttons = move all
+        .Stats { page } => {
+            let toggle = page.auto
+            buttons = move page.buttons
+            buttons.push(reports.Button { label: toggle.label, send: toggle.send })
+        }
+        .Analytics { page } => {
+            buttons = move page.buttons
+            if page.question is .Some(q) { buttons.append_cloned(q.buttons) }
+        }
+    }
+    for b in move buttons {
+        if b.label == label {
+            app.send(b.send, at)?
+            break
+        }
+    }
+    if label == "Clear log" && app.reports.page() is .Some(p) && p.body is .Analytics { page: a } && a.question is .Some(q) {
+        app.record(at, "confirm", q.text)
+    }
+}
+
+priv fn App.send(mut app: App, move msg: reports.Msg, at: u64) needs { std.sys.Clock } fails { std.NotFound } {
+    for request in app.reports.update(move msg, at) {
+        match request {
+            .LoadStats => app.ask("system_stats", at)?
+            .LoadAnalytics => app.ask("analytics_summary", at)?
+            .ClearAnalytics => app.ask("analytics_clear", at)?
+            .Copy { text } => app.record(at, "copy", text)
+            .ShowError { why } => app.record(at, "error", why)
+            .Close => app.record(at, "close", "")
+        }
+    }
+}
+
+priv fn App.record(mut app: App, at: u64, call: str, what: str) {
+    app.calls.push(list([std.json.Value.from_u64(at), string(call), string(what)]))
+}
+
+priv fn App.ask(mut app: App, call: str, at: u64) fails { std.NotFound } {
+    app.record(at, call, "")
+    let replies = app.session.get("replies")?.get(call)?
+    let reply = replies.at(at % replies.len())?
+    app.due.push(Answer { at: at + (count(reply, "delay") ?? 0), call: call.clone(), reply })
+}
+
+priv fn reply_message(call: str, reply: std.json.Value) -> reports.Msg fails { std.NotFound } {
+    if reply.get_view("error") is .Some(e) {
+        let why = e.as_str() ?? ""
+        return if call == "system_stats" { .StatsFailed(why) } else if call == "analytics_summary" { .AnalyticsFailed(why) } else { .ClearFailed(why) }
+    }
+    if call == "analytics_clear" { return .Cleared }
+    let v = reply.get("ok")?
+    if call == "system_stats" { .StatsLoaded(stats(v)) } else { .AnalyticsLoaded(summary(v)) }
+}
+
+priv fn stats(v: std.json.Value) -> live.Stats {
+    live.Stats {
+        load_1m: decimal(v, "load_1m") ?? 0.0, load_5m: decimal(v, "load_5m") ?? 0.0, load_15m: decimal(v, "load_15m") ?? 0.0,
+        cpu_count: count(v, "cpu_count") ?? 0, cpu_brand: text(v, "cpu_brand"),
+        mem_total: count(v, "mem_total") ?? 0, mem_used: count(v, "mem_used") ?? 0, mem_pressure: maybe(v, "mem_pressure"),
+        disk_total: count(v, "disk_total") ?? 0, disk_used: count(v, "disk_used") ?? 0, disk_path: text(v, "disk_path"),
+        battery_percent: if count(v, "battery_percent") is .Some(n) { .Some(n.to_u32()) } else { .None },
+        battery_state: maybe(v, "battery_state"), battery_time_remaining: maybe(v, "battery_time_remaining"),
+        thermal_pressure: text(v, "thermal_pressure"), uptime_secs: count(v, "uptime_secs") ?? 0,
+        host_name: text(v, "host_name"), os_version: text(v, "os_version"), model: text(v, "model"),
+    }
+}
+
+priv fn summary(v: std.json.Value) -> store.Summary {
+    store.Summary {
+        total_events: count(v, "total_events") ?? 0, opens: count(v, "opens") ?? 0, executes: count(v, "executes") ?? 0,
+        no_results: count(v, "no_results") ?? 0, success_rate: decimal(v, "success_rate"),
+        top_queries: tallies(v, "top_queries", "q"),
+        top_items: [store.ItemTally { name: text(t, "name"), kind: text(t, "kind"), count: count(t, "count") ?? 0 } for t in elements(v, "top_items")],
+        kind_breakdown: tallies(v, "kind_breakdown", "kind"), daily_opens: tallies(v, "daily_opens", "day"),
+        avg_dwell_ms: count(v, "avg_dwell_ms"), first_event_ts: count(v, "first_event_ts"), last_event_ts: count(v, "last_event_ts"),
+    }
+}
+
+priv fn tallies(v: std.json.Value, key: str, name: str) -> Vec<store.Tally> {
+    [store.Tally { name: text(t, name), count: count(t, "count") ?? 0 } for t in elements(v, key)]
+}
+
+priv struct Shot { texts: Vec<std.json.Value> = [], marks: Vec<std.json.Value> = [] }
+
+priv fn shot(r: reports.Reports) -> std.json.Value {
+    let .Some(page) = r.page() else { return .Null }
+    let s = Shot {}
+    s.texts([page.title, page.hint])
+    match move page.body {
+        .Help { groups, footer } => {
+            for g in move groups {
+                s.texts([g.title, g.blurb])
+                for f in move g.features {
+                    s.text(f.name)
+                    for k in f.shortcut { match k { .Key { label } => s.text(label), .Text { text } => s.text(text) } }
+                    s.texts([f.command, f.description])
+                }
+            }
+            s.text(footer)
+        }
+        .Notice { text, path, rest, buttons } => {
+            s.texts([text, path, rest])
+            for b in buttons { s.text(b.label) }
+        }
+        .Stats { page: p } => {
+            s.texts([p.title, p.auto.label])
+            s.marks.push(.Bool { value: p.auto.on })
+            for b in p.buttons { s.text(b.label) }
+            for c in move p.cells { s.texts([c.label, c.value, c.note]) }
+            for m in move p.meters {
+                s.texts([m.title, m.before, m.strong, m.after, m.note])
+                s.mark(m.percent, match m.tone { .Ok => "accent", .Warn => "badge-clipboard", .Crit => "danger" })
+                if m.thermal is .Some(t) {
+                    s.texts([t.label, t.value])
+                    s.marks.push(string(if t.nominal { "stats-ok" } else { "stats-warn" }))
+                }
+            }
+            s.text(p.footer)
+        }
+        .Analytics { page: p } => {
+            for t in move p.tiles { s.texts([t.label, t.value]) }
+            if p.opens is .Some(o) {
+                s.text(o.title)
+                for b in o.bars { s.mark(b.percent, b.label) }
+            }
+            for l in move p.lists {
+                s.text(l.title)
+                for row in move l.rows {
+                    s.texts([row.name, row.kind, row.count])
+                    s.mark(row.percent, "")
+                }
+            }
+            for f in move p.facts { s.texts([f.label, f.value]) }
+            for b in p.buttons { s.text(b.label) }
+            s.text(p.footer)
+        }
+    }
+    object([("texts", list(s.texts)), ("marks", list(s.marks))])
+}
+
+priv fn Shot.text(mut s: Shot, t: str) { if !t.is_empty() { s.texts.push(string(t)) } }
+
+priv fn Shot.texts(mut s: Shot, all: Vec<str>) { for t in all { s.text(t) } }
+
+priv fn Shot.mark(mut s: Shot, percent: f64, label: str) { s.marks.push(list([std.json.Value.from_f64(percent), string(label)])) }
+
+priv fn object(members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for m in members { o.push(m.0, m.1) }
+    o.finish()
+}
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    let own = items.clone()
+    .List { items: own.items }
+}
+
+priv fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+priv fn elements(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let .Some(all) = v.get_view(key) else { return [] }
+    let out: Vec<std.json.Value> = []
+    for i in 0..all.len() { if all.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+    out
+}
+
+priv fn maybe(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+
+priv fn text(v: std.json.Value, key: str) -> str { maybe(v, key) ?? "" }
+
+priv fn count(v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_u64()
+}
+
+priv fn decimal(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_f64()
+}

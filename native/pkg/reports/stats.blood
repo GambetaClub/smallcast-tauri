@@ -1,0 +1,114 @@
+namespace reports
+
+pub struct StatsPage {
+    pub title: str
+    pub auto: Toggle
+    pub buttons: Vec<Button>
+    pub cells: Vec<Cell>
+    pub meters: Vec<Meter>
+    pub footer: str
+}
+
+pub struct Toggle { pub label: str, pub on: bool, pub send: Msg }
+
+pub struct Cell { pub label: str, pub value: str, pub note: str = "" }
+
+/// The line under the bar reads `before`, `strong` in a heavier type, `after`, then `note` at the far end.
+pub struct Meter {
+    pub title: str
+    pub percent: f64
+    pub tone: Tone
+    pub before: str = ""
+    pub strong: str
+    pub after: str = ""
+    pub note: str = ""
+    pub thermal: Option<Thermal> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Tone { Ok, Warn, Crit }
+
+pub struct Thermal { pub label: str, pub value: str, pub nominal: bool }
+
+priv fn stats_page(s: live.Stats, auto: bool) -> StatsPage {
+    let meters: Vec<Meter> = [cpu(s), memory(s), disk(s)]
+    if s.battery_percent is .Some(n) { meters.push(battery(s, n)) }
+    let pace = if auto { "auto every ${REFRESH_MS / 1000}s" } else { "manual" }
+    StatsPage {
+        title: "Host"
+        auto: Toggle { label: "auto-refresh", on: auto, send: .ToggleAuto }
+        buttons: [Button { label: "Refresh", send: .Refresh }, Button { label: "Copy", send: .Copy }]
+        cells: [
+            Cell { label: "Host", value: known(s.host_name) }
+            Cell { label: "OS", value: known(s.os_version) }
+            Cell { label: "Model", value: known(s.model) }
+            Cell { label: "CPU", value: known(s.cpu_brand), note: cores(s, " · ") }
+            Cell { label: "Uptime", value: uptime(s.uptime_secs) }
+        ]
+        meters
+        footer: "One snapshot per refresh — $pace. Pure shell-outs (sysctl / vm_stat / df / pmset). Local only."
+    }
+}
+
+priv fn cores(s: live.Stats, before: str) -> str { if s.cpu_count == 0 { "" } else { "$before${counted(s.cpu_count, "core")}" } }
+
+priv fn tone(percent: f64, warn: f64) -> Tone { if percent > 90.0 { .Crit } else if percent > warn { .Warn } else { .Ok } }
+
+priv fn cpu(s: live.Stats) -> Meter {
+    let busy = if s.cpu_count == 0 { 0.0 } else { std.num.min(1.0, s.load_1m / s.cpu_count.to_f64()) * 100.0 }
+    Meter {
+        title: "CPU", percent: busy, tone: tone(busy, 60.0)
+        before: "Load: ", strong: fixed(s.load_1m, 2), after: " · ${fixed(s.load_5m, 2)} · ${fixed(s.load_15m, 2)}"
+        note: if s.cpu_count == 0 { "" } else { "${rounded(busy)}${cores(s, " of ")}" }
+        thermal: if s.thermal_pressure.is_empty() { .None } else {
+            .Some(Thermal { label: "Thermal", value: s.thermal_pressure.clone(), nominal: s.thermal_pressure == "Nominal" })
+        }
+    }
+}
+
+priv fn memory(s: live.Stats) -> Meter {
+    let m = space("Memory", s.mem_used, s.mem_total)
+    if s.mem_pressure is .Some(p) { m.note = if m.note.is_empty() { p.clone() } else { "${m.note} · $p" } }
+    m
+}
+
+priv fn disk(s: live.Stats) -> Meter { space("Disk (${s.disk_path})", s.disk_used, s.disk_total) }
+
+priv fn space(title: str, used: u64, total: u64) -> Meter {
+    if total == 0 { return Meter { title: title.clone(), percent: 0.0, tone: .Ok, strong: UNKNOWN } }
+    let full = percent(used, total)
+    Meter {
+        title: title.clone(), percent: std.num.min(full, 100.0), tone: tone(full, 75.0)
+        strong: bytes(used), after: " used of ${bytes(total)}", note: rounded(full)
+    }
+}
+
+priv fn battery(s: live.Stats, n: u32) -> Meter {
+    Meter {
+        title: "Battery", percent: std.num.min(n, 100).to_f64(), tone: if n < 15 { .Crit } else if n < 30 { .Warn } else { .Ok }
+        strong: "$n%", after: if s.battery_state is .Some(state) { " — $state" } else { "" }
+        note: s.battery_time_remaining.clone() ?? ""
+    }
+}
+
+priv fn stats_text(s: live.Stats) -> str {
+    let lines: Vec<str> = [
+        "${known(s.host_name)} — ${known(s.os_version)}"
+        "${known(s.model)} · ${known(s.cpu_brand)}${cores(s, " · ")}"
+        "Uptime: ${uptime(s.uptime_secs)}"
+        ""
+        "CPU load: ${fixed(s.load_1m, 2)} / ${fixed(s.load_5m, 2)} / ${fixed(s.load_15m, 2)} (1m / 5m / 15m)"
+        "Memory:   ${share(s.mem_used, s.mem_total)}${if s.mem_pressure is .Some(p) { " — $p" } else { "" }}"
+        "Disk ${s.disk_path}: ${share(s.disk_used, s.disk_total)}"
+    ]
+    if s.battery_percent is .Some(n) {
+        let left = if s.battery_time_remaining is .Some(t) { " ($t)" } else { "" }
+        lines.push("Battery: $n% — ${s.battery_state.clone() ?? "unknown"}$left")
+    }
+    if !s.thermal_pressure.is_empty() { lines.push("Thermal: ${s.thermal_pressure}") }
+    std.text.join(lines, "\n")
+}
+
+priv fn share(used: u64, total: u64) -> str {
+    if total == 0 { UNKNOWN } else { "${bytes(used)} / ${bytes(total)} (${rounded(percent(used, total))})" }
+}

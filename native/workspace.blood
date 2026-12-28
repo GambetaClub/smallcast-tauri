@@ -1,4 +1,4 @@
 Workspace {
-    members: ["app", "app/check", "pkg/rank", "pkg/rank/tools", "pkg/store", "pkg/live", "pkg/launcher", "pkg/look"]
+    members: ["app", "app/check", "pkg/rank", "pkg/rank/tools", "pkg/store", "pkg/live", "pkg/launcher", "pkg/look", "pkg/reports"]
     toolchain: "0.0.19"
 }

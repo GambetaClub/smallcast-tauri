@@ -1,0 +1,5 @@
+Package {
+    name: "reports"
+    entry: "reports.parity.main"
+    deps: [Dep { name: "live", allow_ffi: true }, Dep { name: "store" }]
+}

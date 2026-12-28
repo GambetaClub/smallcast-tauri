@@ -1,0 +1,173 @@
+namespace reports
+
+pub struct HelpGroup { pub title: str, pub blurb: str = "", pub features: Vec<Feature> }
+
+pub struct Feature { pub name: str, pub shortcut: Vec<Keys> = [], pub command: str = "", pub description: str }
+
+pub enum Keys { Key { label: str }, Text { text: str } }
+
+priv fn help() -> Body {
+    .Help { groups: help_groups(), footer: "smallcast — local-first launcher · ⌘ Space toggles the palette" }
+}
+
+priv fn help_groups() -> Vec<HelpGroup> {
+    [
+        HelpGroup {
+            title: "Palette basics", blurb: "Press ⌘ Space anywhere to open it. Type to fuzzy-search across everything."
+            features: [
+                Feature {
+                    name: "Toggle palette", shortcut: [.Key("⌘ Space")]
+                    description: "Global hotkey. Hides on blur so it always feels like a launcher."
+                }
+                Feature {
+                    name: "Run / open selected", shortcut: [.Key("↵")]
+                    description: "Default action depends on the row kind — paste a snippet, open an app, follow a quicklink, etc."
+                }
+                Feature {
+                    name: "Navigate", shortcut: [.Key("↑"), .Text("/"), .Key("↓"), .Text(" · "), .Key("⌃N"), .Text("/"), .Key("⌃P")]
+                    description: "Arrow keys or readline-style ⌃N / ⌃P."
+                }
+                Feature {
+                    name: "Edit selected", shortcut: [.Key("⌘E")]
+                    description: "Snippets and quicklinks open in the inline editor."
+                }
+                Feature {
+                    name: "Delete selected", shortcut: [.Key("⌘⌫")]
+                    description: "Two-press confirmation — second ⌘⌫ within 4s commits."
+                }
+                Feature {
+                    name: "Close", shortcut: [.Key("esc")]
+                    description: "Closes the palette."
+                }
+            ]
+        }
+        HelpGroup {
+            title: "Snippets & Quicklinks"
+            features: [
+                Feature {
+                    name: "Create Snippet", shortcut: [.Key("⌘N")], command: "create.snippet"
+                    description: "Opens the inline form. Pre-fills text from the clipboard if present."
+                }
+                Feature {
+                    name: "Create Quicklink", command: "create.quicklink"
+                    description: "URLs with {placeholder} arguments are prompted at run time."
+                }
+                Feature {
+                    name: "Search Snippets", command: "search.snippets"
+                    description: "Filter the palette down to just snippets. Useful when the inline toggle is off."
+                }
+                Feature {
+                    name: "Search Quicklinks", command: "search.quicklinks"
+                    description: "Same idea for quicklinks."
+                }
+            ]
+        }
+        HelpGroup {
+            title: "Plugins", blurb: "Built-in surfaces that pull from the system."
+            features: [
+                Feature {
+                    name: "Apps"
+                    description: "All /Applications and ~/Applications launchers, with their real icons."
+                }
+                Feature {
+                    name: "Show Running Agents", command: "show.agents"
+                    description: "Running Claude CLI sessions — Enter activates the terminal tab."
+                }
+                Feature {
+                    name: "Show Vite Ports", command: "show.vite"
+                    description: "Live Vite dev servers detected from `lsof`. Enter opens the URL."
+                }
+                Feature {
+                    name: "Show Docker Containers", command: "show.docker"
+                    description: "Running containers — two rows each (shell + logs)."
+                }
+                Feature {
+                    name: "Find Files", command: "files.find"
+                    description: "Searches your home folder (fsearch). Filter tokens: :png :img :newest. The main search also finds files (below apps); start with / to search only folders. ⌘C path · ⌘R reveal · right-click copies path · drag a row into any app."
+                }
+                Feature {
+                    name: "Find Screenshots", command: "files.screenshots"
+                    description: "Newest screenshots first, side preview, ↵ copies the image."
+                }
+                Feature {
+                    name: "Search Skills", command: "skills.search"
+                    description: "Browse Claude Code SKILL.md files (personal + plugin). Side preview, ↵ copies path, ⌘⇧C copies the whole skill."
+                }
+                Feature {
+                    name: "Show Clipboard History", shortcut: [.Key("⌘⇧V")], command: "show.clipboard"
+                    description: "Recent clipboard entries — Enter pastes, ⌘⌫ removes from history."
+                }
+            ]
+        }
+        HelpGroup {
+            title: "System", blurb: "Raycast-style quick actions. Destructive ones confirm first."
+            features: [
+                Feature {
+                    name: "System Settings pages"
+                    description: "Type a pane name (Displays, Wi-Fi, Sound, Keyboard…) to open it straight in System Settings."
+                }
+                Feature {
+                    name: "Lock Screen", command: "system.lock"
+                    description: "Sends ⌃⌘Q (the macOS Lock Screen shortcut). Needs Accessibility."
+                }
+                Feature {
+                    name: "Sleep", command: "system.sleep"
+                    description: "pmset sleepnow — same as the Apple-menu Sleep item."
+                }
+                Feature {
+                    name: "Empty Trash", command: "system.empty_trash"
+                    description: "Confirms first, then tells Finder to empty the Trash."
+                }
+                Feature {
+                    name: "Restart", command: "system.restart"
+                    description: "Confirms, then asks System Events to restart. macOS still gates with its own dialog."
+                }
+                Feature {
+                    name: "Shut Down", command: "system.shut_down"
+                    description: "Confirms, then asks System Events to shut down."
+                }
+                Feature {
+                    name: "Log Out", command: "system.log_out"
+                    description: "Confirms, then asks System Events to log out of the current macOS user."
+                }
+            ]
+        }
+        HelpGroup {
+            title: "Other"
+            features: [
+                Feature {
+                    name: "Open Preferences", shortcut: [.Key("⌘,")], command: "open.preferences"
+                    description: "Inline preferences view — autostart, search filters, plugins, import."
+                }
+                Feature {
+                    name: "Show Help", command: "help.show"
+                    description: "This screen."
+                }
+                Feature {
+                    name: "Show Analytics", command: "show.analytics"
+                    description: "Top queries, top items, success rate, daily activity. Reads the local JSONL — never leaves the box."
+                }
+                Feature {
+                    name: "Show System Stats", command: "show.stats"
+                    description: "CPU load, memory pressure, disk usage, battery, thermal status. Pure shell-outs (sysctl / vm_stat / df / pmset). Auto-refreshes every 2s while open."
+                }
+                Feature {
+                    name: "Check for Updates", command: "app.check_updates"
+                    description: "Pings the GitHub Releases endpoint and downloads + installs a newer signed bundle. Auto-runs on launch unless disabled in Preferences."
+                }
+                Feature {
+                    name: "Backup to git"
+                    description: "Push the entire store to a git remote you control — Preferences → Backup. Auto-syncs every 10 min when there are changes; manual Sync now / Pull / Force push buttons too. analytics.jsonl is excluded by default for privacy."
+                }
+                Feature {
+                    name: "Smart palette ranking"
+                    description: "Optional on-device recommender that learns from your usage history (frequency, recency, time-of-day, day-of-week). When on, the empty palette is reordered by what's most likely useful right now — most-relevant items float to the top, no separate section. Off by default — toggle in Preferences. Trains and runs locally; the model file lives next to your data, never leaves the box."
+                }
+                Feature {
+                    name: "Import from Raycast"
+                    description: "Preferences → Import. Auto-detects Raycast snippet/quicklink JSON exports."
+                }
+            ]
+        }
+    ]
+}
