@@ -484,6 +484,20 @@ def cut_event_line(base):
     check(counts == {"b": 2, "r": 1}, f"events counted: {counts}")
 
 
+def rev_at_maximum(base):
+    top = 2**64 - 1
+    ops = [{"op": "update_snippet", "id": "s", "name": "x"}, {"op": "delete_snippet", "id": "s"}]
+    ops += [{"op": "update_quicklink", "id": "q", "name": "x"}, {"op": "delete_quicklink", "id": "q"}]
+    for op in ops:
+        for side, program, want in ("b", BLOOD, top), ("r", RUST, 0):
+            root = store_at(base / f"{op['op']}-{side}")
+            name = "snippets" if op["id"] == "s" else "quicklinks"
+            path = root / f"workspaces/w/{name}.json"
+            path.write_text(json.dumps([STORE[f"workspaces/w/{name}.json"][0][0] | {"rev": top}]))
+            results_of(program, root.parent, [op])
+            check(json.loads(path.read_text())[0]["rev"] == want, f"{op['op']} {side}: {path.read_text()}")
+
+
 def append_on_full_disk(base):
     opened = {"op": "append", "events": [{"ts": 1_700_000_000_000, "session_id": "s", "kind": "open", "data": None}]}
     long = {"op": "append", "events": opened["events"] + [{"ts": 1, "session_id": "s", "kind": "execute", "data": {"q": "é" * 9000}}]}
@@ -508,7 +522,7 @@ def unreadable_event_line(base):
 
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
-    killed_mid_write, disk_full, two_writers, cut_event_line, append_on_full_disk, unreadable_event_line,
+    killed_mid_write, disk_full, two_writers, cut_event_line, rev_at_maximum, append_on_full_disk, unreadable_event_line,
 ]
 
 

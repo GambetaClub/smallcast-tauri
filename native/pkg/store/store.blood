@@ -81,7 +81,7 @@ pub fn Store.update_snippet(s: Store, id: str, change: SnippetChange) -> Snippet
     if change.keyword.is_some() { items[i].keyword = not_blank(change.keyword) }
     if change.sensitive is .Some(v) { items[i].sensitive = v }
     items[i].updated_at = now()
-    items[i].rev += 1
+    items[i].rev = items[i].rev.saturating_add(1)
     s.save_snippets(items)?
     items[i].clone()
 }
@@ -94,7 +94,7 @@ pub fn Store.delete_snippet(s: Store, id: str)
     let .Some(i) = items.find_index { x => x.id == id } else { fail Missing { id: id.clone() } }
     items[i].deleted = true
     items[i].updated_at = now()
-    items[i].rev += 1
+    items[i].rev = items[i].rev.saturating_add(1)
     s.save_snippets(items)?
 }
 
@@ -120,7 +120,7 @@ pub fn Store.update_quicklink(s: Store, id: str, change: QuicklinkChange) -> Qui
     if change.keyword.is_some() { items[i].keyword = not_blank(change.keyword) }
     if change.open_in is .Some(v) { items[i].open_in = v }
     items[i].updated_at = now()
-    items[i].rev += 1
+    items[i].rev = items[i].rev.saturating_add(1)
     s.save_quicklinks(items)?
     items[i].clone()
 }
@@ -133,7 +133,7 @@ pub fn Store.delete_quicklink(s: Store, id: str)
     let .Some(i) = items.find_index { x => x.id == id } else { fail Missing { id: id.clone() } }
     items[i].deleted = true
     items[i].updated_at = now()
-    items[i].rev += 1
+    items[i].rev = items[i].rev.saturating_add(1)
     s.save_quicklinks(items)?
 }
 
