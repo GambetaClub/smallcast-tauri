@@ -484,9 +484,31 @@ def cut_event_line(base):
     check(counts == {"b": 2, "r": 1}, f"events counted: {counts}")
 
 
+def append_on_full_disk(base):
+    opened = {"op": "append", "events": [{"ts": 1_700_000_000_000, "session_id": "s", "kind": "open", "data": None}]}
+    long = {"op": "append", "events": opened["events"] + [{"ts": 1, "session_id": "s", "kind": "execute", "data": {"q": "é" * 9000}}]}
+    root = store_at(base)
+    results_of(BLOOD, base, [opened])
+    before = files(root)
+    check(results_of(BLOOD, base, [long], **small_files(signal.SIG_IGN)) == [{"error": True}] and files(root) == before, "a partial event was left")
+    summary = results_of(BLOOD, base, [opened, {"op": "summary"}])[1]
+    check(summary["total_events"] == 2, f"{summary}")
+
+
+def unreadable_event_line(base):
+    line = b'{"kind":"open","ts":1700000000000}\n'
+    log = line + b'{"kind":"\xc3\n' + b'{"kind":"open","q":"\xff"}\n' + b"{broken\n" + line
+    counts = {}
+    for side, program in ("b", BLOOD), ("r", RUST):
+        (store_at(base / side) / "analytics.jsonl").write_bytes(log)
+        summary, recent = results_of(program, base / side, [{"op": "summary"}, {"op": "recent", "limit": 9}])
+        counts[side] = (summary["total_events"], len(recent))
+    check(counts == {"b": (2, 2), "r": (0, 0)}, f"events read: {counts}")
+
+
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
-    killed_mid_write, disk_full, two_writers, cut_event_line,
+    killed_mid_write, disk_full, two_writers, cut_event_line, append_on_full_disk, unreadable_event_line,
 ]
 
 
