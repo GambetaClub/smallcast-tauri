@@ -58,10 +58,13 @@ pub fn ask(program: str, args: Vec<str>, seconds: u64) -> Ran needs { Programs }
 
 // A fixed locale: without one macOS `lsof` and `ps` escape letters outside ASCII, and some locales write 1,85 for 1.85.
 priv fn ask_within(program: str, args: Vec<str>, limit: Limit) -> Ran needs { Programs } fails { Failed } {
+    ask_with(["LC_ALL=en_US.UTF-8", "GIT_TERMINAL_PROMPT=0"], program, args, limit)?
+}
+
+priv fn ask_with(settings: Vec<str>, program: str, args: Vec<str>, limit: Limit) -> Ran needs { Programs } fails { Failed } {
     let cmd = command(program, args)
-    let env = [e.clone() for e in std.sys.inherited_env() if !e.starts_with("LC_ALL=") && !e.starts_with("GIT_TERMINAL_PROMPT=")]
-    env.push("LC_ALL=en_US.UTF-8")
-    env.push("GIT_TERMINAL_PROMPT=0")
+    let env = [e.clone() for e in std.sys.inherited_env() if !settings.any { s => e.starts_with(s[0..(s.find("=") ?? 0) + 1]) }]
+    for s in settings { env.push(s.clone()) }
     cmd.env = .Some(env)
     run(cmd, limit)?
 }

@@ -19,19 +19,24 @@ fn main() {
     if args[0] == "lingerer" {
         return thread::sleep(Duration::from_secs(args[1].parse().unwrap()));
     }
-    let name = args[0].rsplit('/').next().unwrap().to_string();
+    let program = args[0].rsplit('/').next().unwrap();
+    let asks_config = program == "git" && args[3] == "config";
+    let name = if asks_config { "git config" } else { program }.to_string();
     let scene = env::var("STANDIN_SCENE").unwrap();
     let call = serde_json::json!({
-        "call": std::iter::once(&name).chain(&args[1..]).collect::<Vec<_>>(),
+        "call": std::iter::once(program).chain(args[1..].iter().map(String::as_str)).collect::<Vec<_>>(),
         "pid": process::id(),
         "prompt": env::var("GIT_TERMINAL_PROMPT").ok(),
+        "locks": env::var("GIT_OPTIONAL_LOCKS").ok(),
+        "protocols": env::var("GIT_ALLOW_PROTOCOL").ok(),
         "stdin_is_null": unsafe { device(0) } == fs::metadata("/dev/null").unwrap().rdev(),
     });
     let mut log = fs::OpenOptions::new().append(true).create(true).open(format!("{scene}/log")).unwrap();
     log.write_all(format!("{call}\n").as_bytes()).unwrap();
 
     let replies: serde_json::Value = serde_json::from_slice(&fs::read(format!("{scene}/replies.json")).unwrap()).unwrap();
-    let full = std::iter::once(&name).chain(&args[1..]).cloned().collect::<Vec<_>>().join("\u{1f}");
+    let known_by = if program == "git" { &args[2..3] } else { &args[1..] };
+    let full = std::iter::once(&name).chain(known_by).cloned().collect::<Vec<_>>().join("\u{1f}");
     let utf8 = env::var("LC_ALL").is_ok_and(|l| l.ends_with("UTF-8"));
     let reply = [format!("{full}\u{1f}utf8"), full, format!("{name}\u{1f}utf8"), name]
         .iter()

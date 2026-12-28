@@ -141,11 +141,28 @@ def compare(op, want, want_calls, got, got_calls):
         want = {"error": bool(want["error"])}
         got = got | {"error": bool(got["error"])} if isinstance(got, dict) and "error" in got else got
     check(want == got, f"{op}\n  want {json.dumps(want, ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
-    a, b = ([json.dumps(c["call"]) for c in calls] for calls in (want_calls, got_calls))
+    a, b = ([json.dumps(c) for c in calls] for calls in ([c["call"] for c in want_calls], harmless(op, got_calls)))
     if op["op"] in ("prs", "issues", "files", "screenshots", "stats", "agents", "vite"):
         a, b = sorted(a), sorted(b)
     check(a == b, f"{op}\n  Rust ran {a}\n  ours ran {b}")
     check(all(c["prompt"] == "0" for c in got_calls if c["call"][0] == "gh"), f"{op}: gh may ask for a password")
+
+
+def harmless(op, calls):
+    # Ours first asks git for its filters, then turns off all that a repository's config could start.
+    out = []
+    asked = [c["call"][2] for c in calls if c["call"][0] == "git" and c["call"][3] == "config"]
+    for c in calls:
+        call = c["call"]
+        if call[0] == "git":
+            check((c["prompt"], c["locks"], c["protocols"]) == ("0", "0", ""), f"{op}: git may write, fetch or ask: {c}")
+            if call[3] == "config":
+                continue
+            check(call[2] in asked and call[-1] == "--ignore-submodules=dirty" and "core.fsmonitor=false" in call, f"{op}: {call}")
+            at = call.index("core.fsmonitor=false")
+            call = call[: at - 1] + [a for a in call[at + 1 : -1] if a != "-c" and not re.fullmatch(r"filter\..*=", a)]
+        out.append(call)
+    return out
 
 
 ODD = ["alpha", "Beta", "déjà", "日本", "😀", "e\u0301", '"', "'", "\\", " ", "  ", "$x", "`id`", ";", "&&", "%s", "{tty}", "{cmd}", "\u00a0", "-n", "#", "é"]
@@ -228,6 +245,11 @@ def git_reply(r):
     return "\n".join(lines) + "\n"
 
 
+def git_filters(r):
+    names = ["filter.lfs.clean", "filter.lfs.required", "filter.a b.process", "filter.é\".smudge"]
+    return some(r, 0.3, {"out": "\0".join(r.sample(names, r.randint(1, 4)) + [""])}, {"code": 1})
+
+
 def mishap(r):
     return r.choice([{}] * 12 + [{"code": 1}, {"code": "signal"}, {"noise": 300_000}, {"noise": 300_000, "code": 3}])
 
@@ -249,7 +271,8 @@ def table_op(r, s, name, wanted):
     for pid in [p[0] for p in procs] + [5, 61, 77]:
         cwd = some(r, 0.05, "/", folder(r)).encode() + some(r, 0.05, b"\xff\xc3(", b"")
         s.reply(["lsof", "-a", "-d", "cwd", "-p", str(pid), "-F", "n"], b"p%d\nfcwd\n" % pid + some(r, 0.9, b"n" + cwd + b"\n", b""), **mishap(r))
-        s.reply(["git", "-C", cwd.decode(errors="replace"), "-c", "color.ui=never", "status", "-b", "--porcelain=v2"], git_reply(r), **mishap(r))
+        s.reply(["git", cwd.decode(errors="replace")], git_reply(r), **mishap(r))
+        s.reply(["git config", cwd.decode(errors="replace")], **git_filters(r))
         listeners.append(f"p{pid}")
         for fd in range(r.randint(0, 3)):
             address = r.choice(["*", "127.0.0.1", "[::1]", "[::]", "0.0.0.0", "::", "192.168.1.5", "[fe80::1]", "", "é"])
@@ -286,6 +309,7 @@ def docker(r, s):
 def git(r, s):
     path = r.choice([folder(r), folder(r), "", "-x"])
     s.reply(["git"], git_reply(r), **mishap(r))
+    s.reply(["git config"], **git_filters(r))
     s.same({"op": "git", "dir": path})
 
 
@@ -582,9 +606,10 @@ def slow_time_windows(s):
 def many_agents_hang(s):
     s.reply(["ps"], "".join(f"{100 + n} 1 00:05 ttys001 claude claude\n" for n in range(20)))
     s.reply(["lsof"], "n/x\n", sleep_ms=1500)
+    s.reply(["git config"], code=1)
     s.reply(["git"], "", **FOREVER)
     # Eight take 1.5 + 3 s, the next eight stop with the request, and the last four never start.
-    got = one_deadline(s, {"op": "agents"}, 8, 1 + 16 * 2)
+    got = one_deadline(s, {"op": "agents"}, 8, 1 + 16 * 3)
     check(len(got) == 20 and not any(a["git"]["is_repo"] for a in got), f"{got}")
 
 
@@ -592,8 +617,9 @@ def many_servers_hang(s):
     s.reply(["ps"], "".join(f"{100 + n} 00:05 vite vite\n" for n in range(20)))
     s.reply(["lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn"], "".join(f"p{100 + n}\nn*:{5000 + n}\n" for n in range(20)))
     s.reply(["lsof"], "n/x\n", sleep_ms=1500)
+    s.reply(["git config"], code=1)
     s.reply(["git"], "", **FOREVER)
-    check(len(one_deadline(s, {"op": "vite"}, 8, 2 + 16 * 2)) == 20, "servers lost")
+    check(len(one_deadline(s, {"op": "vite"}, 8, 2 + 16 * 3)) == 20, "servers lost")
 
 
 def slow_answers_keep_order(s):
@@ -609,6 +635,12 @@ def slow_answers_keep_order(s):
         s.reply(["lsof", "-a", "-d", "cwd", "-p", str(100 + n), "-F", "n"], f"n/{n}\n", sleep_ms=(12 - n) * 60)
     s.same({"op": "agents"})
     check(s.took < 12 * 13 / 2 * 0.06 / 2, f"one after another: {s.took:.1f}s")
+
+
+def git_config_hangs(s):
+    s.reply(["git config"], "", **FOREVER)
+    s.reply(["git"], "# branch.head main\n")
+    check(one_deadline(s, {"op": "git", "dir": "/x"}, 3, 1)["is_repo"] is False, "went on without the filters")
 
 
 def script_hangs_then_opens(s):
@@ -658,6 +690,89 @@ def endless_output(s):
 def closed_output(s):
     s.reply(["docker"], '{"ID":"a"}\n', close_out=True, noise=300_000)
     check(len(s.same({"op": "docker"})) == 1 and s.took < GRACE, f"took {s.took:.1f}s")
+
+
+def filter_that_cannot_be_turned_off(s):
+    s.reply(["git"], "# branch.head main\n")
+    for names in b"filter.a=b.clean\0", b"filter.\xff.clean\0":
+        s.reply(["git config"], names)
+        check(s.run(BLOOD, {"op": "git", "dir": "/x"})["is_repo"] is False and len(s.calls) == 1, f"{names}: {s.calls}")
+
+
+# Each makes a repository whose own config starts a program (`evil`) when plain `git status` runs in it.
+def names_programs(real, make):
+    def config(repo, *pairs):
+        for key, value in zip(pairs[::2], pairs[1::2]):
+            real(repo, "config", key, value)
+
+    def filtered(repo, name, key, evil):
+        config(repo, f"filter.{name}.{key}", evil)
+        (repo / ".git/info/attributes").write_text(f"* filter={name}\n")
+
+    def inside(repo, evil):
+        real(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(make(f"{repo.name}-inner")), "sub")
+        real(repo, "commit", "-qm", "s")
+        config(repo / "sub", "filter.x.clean", evil)
+        (repo / "sub/.gitattributes").write_text("* filter=x\n")
+        os.utime(repo / "sub/f", (1, 1))
+
+    def hook(repo, evil):
+        path = repo / ".git/hooks/post-index-change"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{evil}\n")
+        path.chmod(0o755)
+
+    def included(repo, evil):
+        filtered(repo, "x", "clean", evil)
+        (repo / ".git/config").rename(repo / ".git/more")
+        (repo / ".git/config").write_text("[include]\npath = more\n")
+
+    def lacks_objects(repo, evil):
+        config(repo, "core.repositoryformatversion", "1", "extensions.partialClone", "origin", "remote.origin.promisor", "true")
+        config(repo, "remote.origin.url", str(repo), "remote.origin.uploadpack", evil)
+        tree = real(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+        (repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+
+    return {
+        "watcher": lambda repo, evil: config(repo, "core.fsmonitor", evil),
+        "clean": lambda repo, evil: filtered(repo, "x", "clean", evil),
+        "process": lambda repo, evil: filtered(repo, "x", "process", evil),
+        "equals": lambda repo, evil: filtered(repo, "a=b", "clean", evil),
+        "submodule": inside, "hook": hook, "included": included, "lacks_objects": lacks_objects,
+    }
+
+
+def hostile_repository(s):
+    git = shutil.which("git")
+    ran = s.root / "ran"
+    env = {"PATH": f"{Path(git).parent}:/usr/bin:/bin", "HOME": str(s.home)}
+    real = lambda repo, *args: subprocess.run([git, "-c", "user.name=a", "-c", "user.email=a", "-C", repo, *args], env=env, check=True, capture_output=True)
+
+    def make(name):
+        repo = s.root / name
+        repo.mkdir()
+        real(repo, "init", "-qb", "main")
+        (repo / "f").write_text("a\n")
+        real(repo, "add", "f")
+        real(repo, "commit", "-qm", "x")
+        return repo
+
+    for name, plant in names_programs(real, make).items():
+        started = {}
+        for program in RUST, BLOOD:
+            repo = make(f"{name}-{Path(program).name}")
+            plant(repo, f"echo x >> '{ran}'; cat")
+            os.utime(repo / "f", (1, 1))
+            index = (repo / ".git/index").read_bytes()
+            ran.unlink(missing_ok=True)
+            done = subprocess.run([program, json.dumps({"op": "git", "dir": str(repo)})], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            time.sleep(0.1)
+            started[Path(program).name] = ran.exists()
+            check(done.returncode == 0, f"{name}: {done.stderr}")
+        check(started == {"rust": True, "blood": False}, f"{name}: the repository's program ran: {started}")
+        check((repo / ".git/index").read_bytes() == index, f"{name}: the repository was written to")
+        want = name not in ("equals", "lacks_objects")
+        check(json.loads(done.stdout)["is_repo"] is want, f"{name}: {done.stdout}")
 
 
 def closed_early(s):
@@ -777,11 +892,12 @@ def nothing_installed(s):
 
 HANGS = [hangs(p, side) for p in OPS for side in (RUST, BLOOD)] + [
     lsof_hangs, gh_search_hangs, gh_lists_hang, script_hangs_then_opens, git_hangs, child_survives_timeout, child_keeps_pipe_open,
-    many_repos_hang, many_folders_hang, slow_time_windows, many_agents_hang, many_servers_hang, slow_answers_keep_order,
+    many_repos_hang, many_folders_hang, slow_time_windows, many_agents_hang, many_servers_hang, slow_answers_keep_order, git_config_hangs,
 ]
 SPECIAL = [
     big_output, closed_early, cut_names, sealed_volume, locale, empty_query, similar_home, nested_folders, hostile_tty, hostile_targets,
-    every_pane, open_fails, absurd_numbers, nothing_installed, endless_output, closed_output,
+    every_pane, open_fails, absurd_numbers, nothing_installed, endless_output, closed_output, filter_that_cannot_be_turned_off,
+    hostile_repository,
 ]
 
 
