@@ -5,7 +5,8 @@ struct Span { from: u64 = 0, to: u64 = 0 }
 
 fn Span.len(s: Span) -> u64 { s.to - s.from }
 
-priv fn is_space(c: u32) -> bool {
+/// What JavaScript's `trim` and `\s` take for a space.
+pub fn is_space(c: u32) -> bool {
     match c {
         9 | 10 | 11 | 12 | 13 | 32 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff => true,
         _ => c >= 0x2000 && c <= 0x200a,
@@ -22,7 +23,7 @@ priv fn trim_start(s: view str) -> view str {
     s[at..s.len()]
 }
 
-priv fn trim(s: view str) -> view str {
+pub fn trim(s: view str) -> view str {
     let head: view str = trim_start(s)
     let end: u64 = 0
     let at: u64 = 0

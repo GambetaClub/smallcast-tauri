@@ -1,7 +1,6 @@
 import { fork } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { lists } from "./rows.mjs";
-import { rust } from "./rust.mjs";
 
 const [program, reference, count = "400"] = process.argv.slice(2);
 const seeds = (n, from = 0, by = 1) => Array.from({ length: Math.ceil((n - from) / by) }, (_, i) => from + i * by);
@@ -27,15 +26,12 @@ const counts = {};
 for (const r of reports) for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
 const failures = [...assembled.failures, ...reports.flatMap((r) => r.failures)];
 
-const links = reports.flatMap((r) => r.quicklinks);
-const filled = links.length ? rust(reference, links.map(({ url, answers }) => ({ url, answers: answers ?? {} }))) : [];
-links.forEach((link, i) => filled[i] === link.got || failures.push(`quicklink ${JSON.stringify(link)}: Rust opens ${filled[i]}`));
 for (const k of [...KINDS, ...MODES]) if (!counts[k]) failures.push(`no session has “${k}”`);
 
 const list = (keys) => keys.map((k) => `${k.replace(/^ran |^Mode\./, "")} ${counts[k] ?? 0}`).join(", ");
 console.log(`list assembly: ${assembled.commands.length} commands and settings panes and ${assembled.count} lists, against the Rust functions`);
 console.log(`row text: ${sum("rows")} rows, against the original component`);
-console.log(`sessions: ${sum("sessions")}, ${sum("steps")} steps: calls and events compared after every one, the open list ${counts["lists compared"]} times; ${links.length} quicklinks filled in like the Rust function`);
+console.log(`sessions: ${sum("sessions")}, ${sum("steps")} steps: calls and events compared after every one, the open list ${counts["lists compared"]} times; ${counts["OpenQuicklink"]} quicklinks with their answers`);
 console.log(`  answers: ${counts["answers in order"]} in order, ${counts["answers out of order"]} out of order, ${counts["late answer ours must ignore"]} given to ours only, as they came too late`);
 console.log(`  the chosen row moved with the list: ${counts["selection followed its row"]}; typed again because sorting depends on the engine: ${counts["order left to the engine"]}`);
 console.log(`  rows run: ${list(KINDS)}`);

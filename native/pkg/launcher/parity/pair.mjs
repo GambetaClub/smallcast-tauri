@@ -6,11 +6,12 @@ const LISTS = ["LoadClipboard", "SearchFiles", "LoadScreenshots", "LoadSkills", 
 // Decided: these lists are loaded when their command is opened. The old list_palette leaves them empty.
 export const PROCESSES = { LoadAgents: "agents", LoadServers: "servers", LoadContainers: "containers" };
 const UNAWAITED = ["OpenPane", "System", "Confirm", "CheckUpdates"];
+const PANE = "x-apple.systempreferences:";
 const EMPTY = { clipboard: ["Clipboard is empty", "Copy something — it'll show up here."] };
 
 export class Pair {
   constructor(ours, world, now) {
-    Object.assign(this, { ours, world, now, visible: false, initial: null, pending: [], calls: [], events: [], recorded: [], quicklinks: [], counts: {}, forgot: [], sessions: 0 });
+    Object.assign(this, { ours, world, now, visible: false, initial: null, pending: [], calls: [], events: [], recorded: [], counts: {}, forgot: [], sessions: 0 });
     this.bodies = new Set();
     this.names = new Set();
   }
@@ -59,7 +60,7 @@ export class Pair {
     const named = (name, more = {}) => [{ is: name, ...more, call }];
     const quicklink = () => {
       const { url, open_in } = this.world.quicklinks.find((q) => q.id === a.id);
-      return named("OpenQuicklink", { open_in, template: url, answers: a.args });
+      return named("OpenQuicklink", { url, answers: a.args, open_in });
     };
     const text = (list) => list.find((x) => x.id === a.id).text;
     const table = {
@@ -82,7 +83,7 @@ export class Pair {
       execute_snippet: () => named("CopyText", { text: text(this.world.snippets), private: true }),
       execute_clipboard: () => named("CopyText", { text: text(this.world.clipboard), private: true }),
       execute_quicklink: quicklink,
-      open_url: () => named(a.url.startsWith("x-apple.") ? "OpenPane" : "OpenUrl", { url: a.url }),
+      open_url: () => (a.url.startsWith(PANE) ? named("OpenPane", { pane: a.url.slice(PANE.length) }) : named("OpenUrl", { url: a.url })),
       open_file: () => named("OpenFile", { path: a.path }),
       reveal_file: () => named("RevealFile", { path: a.path }),
       copy_file_path: () => named("CopyText", { text: a.path, private: false }),
@@ -110,7 +111,7 @@ export class Pair {
       same("time of an event", this.now, ts);
       return { session, kind, data };
     });
-    const plain = (list) => list.map(({ call, number, template, answers, ...rest }) => rest).map((r) => (r.is === "OpenQuicklink" ? { is: r.is, open_in: r.open_in } : r));
+    const plain = (list) => list.map(({ call, number, ...rest }) => (rest.answers ? { ...rest, answers: Object.entries(rest.answers).sort() } : rest));
     same("requests", plain(want), plain(requests));
     this.recorded.push(...events);
     const fresh = [];
@@ -121,7 +122,6 @@ export class Pair {
         entry.settings = settings.shift();
         this.refreshes = entry.number;
       }
-      if (w.is === "OpenQuicklink") this.quicklinks.push({ url: w.template, answers: w.answers, got: requests[i].url });
       if (w.is === "LoadClipboard") for (const p of this.pending) if (p.is === w.is) p.replaced = true;
       fresh.push(entry);
       this.count(w.is);

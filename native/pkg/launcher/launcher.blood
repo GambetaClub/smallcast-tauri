@@ -465,7 +465,7 @@ fn Launcher.show(mut l: Launcher, kept: Option<str>, now_ms: u64) needs { rank.L
 
 fn Launcher.watch_empty(mut l: Launcher, now_ms: u64) {
     l.empty_at = .None
-    let q: view str = trim(l.query)
+    let q: view str = rank.trim(l.query)
     if !(l.view is .Palette) || q.is_empty() || l.len() > 0 {
         l.empty_logged = ""
     } else if l.empty_logged != q {
@@ -485,20 +485,19 @@ fn Launcher.expire(mut l: Launcher, now_ms: u64, mut out: Vec<Request>) {
     if is_due(l.issues_at, now_ms) {
         l.issues_at = .None
         l.asked.list = l.number()
-        out.push(.SearchIssues { number: l.asked.list, query: trim(l.query).to_owned() })
+        out.push(.SearchIssues { number: l.asked.list, query: rank.trim(l.query).to_owned() })
     }
     if is_due(l.empty_at, now_ms) {
         l.empty_at = .None
-        l.empty_logged = trim(l.query).to_owned()
+        l.empty_logged = rank.trim(l.query).to_owned()
         let data = object([
-            ("q", string(l.empty_logged)), ("dwell_ms", number(now_ms - l.session.started_ms)), ("kind_filter", kind_name(l.mode.kind())),
+            ("q", string(l.empty_logged)), ("dwell_ms", number(now_ms.saturating_sub(l.session.started_ms))), ("kind_filter", kind_name(l.mode.kind())),
         ])
         l.record("no_results", data, now_ms, mut out)
     }
     if is_due(l.paste_at, now_ms) {
         l.paste_at = .None
-        out.push(.Hide)
-        out.push(.Paste)
+        l.paste(mut out)
     }
 }
 

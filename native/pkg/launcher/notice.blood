@@ -6,7 +6,7 @@ pub fn Launcher.empty(l: Launcher) -> Empty {
     if l.mode == .Clipboard && l.lists.clipboard.is_empty() {
         return Empty { title: "Clipboard is empty", hint: "Copy something — it'll show up here." }
     }
-    let q: view str = trim(l.query)
+    let q: view str = rank.trim(l.query)
     Empty {
         title: "No matches"
         hint: if l.mode == .All && !q.is_empty() { "↵ to search your files for “$q”." } else { "Try a different search or ⌘N to create a new item." }

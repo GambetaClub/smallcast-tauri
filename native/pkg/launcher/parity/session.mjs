@@ -228,5 +228,5 @@ export async function session(seed, ours, commands) {
   } catch (e) {
     failure ??= `session ${seed}: ${e.stack}`;
   }
-  return { failure, steps: player.at + 1, counts: pair.counts, quicklinks: pair.quicklinks };
+  return { failure, steps: player.at + 1, counts: pair.counts };
 }

@@ -68,8 +68,9 @@ pub enum Request {
     OpenShell { number: u64, container: str }
     OpenLogs { number: u64, container: str }
     OpenUrl { number: u64, url: str }
-    OpenQuicklink { number: u64, url: str, open_in: store.OpenIn }
-    OpenPane { number: u64, url: str }
+    /// `url` still holds its `{name}`s; `live.open_quicklink` fills them in.
+    OpenQuicklink { number: u64, url: str, answers: Map<str, str>, open_in: store.OpenIn }
+    OpenPane { number: u64, pane: str }
     OpenFile { number: u64, path: str }
     RevealFile { number: u64, path: str }
     /// A `private` text must stay out of the clipboard history.
@@ -77,9 +78,9 @@ pub enum Request {
     CopyImage { number: u64, path: str }
     CopySkill { number: u64, path: str }
     /// Types ⌘V into the app that is in front once the panel is hidden.
-    Paste
+    Paste { number: u64 }
     /// Answered with `Done` for yes and `Declined` for no.
-    Confirm { number: u64, title: str, message: str }
+    Confirm { number: u64, title: str, message: str, yes: str }
     System { number: u64, action: live.SystemAction }
     DeleteSnippet { number: u64, id: str }
     DeleteQuicklink { number: u64, id: str }

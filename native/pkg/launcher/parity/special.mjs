@@ -385,7 +385,8 @@ const CASES = {
     c.differ("opened or asked", [0, "cancelled"], ["placeholder", "q"], [[c.called("execute_quicklink"), c.events.old.at(-1).data.outcome], c.state.view]);
     await c.tell({ is: "Answered", text: "a b" });
     await c.tell({ is: "Answered", text: "ünï" });
-    same("opened", "https://example.com/a b?in=ünï", c.requests.at(-1).url);
+    const { url, answers } = c.requests.at(-1);
+    same("opened", ["https://example.com/{q}?in={place}", { q: "a b", place: "ünï" }], [url, answers]);
   },
   async no_clip_matches(c) {
     await c.open(true);

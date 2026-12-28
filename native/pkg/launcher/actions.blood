@@ -3,6 +3,7 @@ namespace launcher
 @derive(Copy, Eq)
 priv enum Outcome { Filter, Executed, Cancelled }
 
+@derive(Copy)
 priv enum Next { Nothing, Paste, PasteSoon, LoadLists, LoadClipboard, CopyLatest, Confirmed { action: live.SystemAction } }
 
 priv struct Execution {
@@ -27,7 +28,7 @@ priv struct Running {
     quiet: bool = false
 }
 
-priv struct Asking { names: Vec<str>, answers: Vec<Answer>, url: str, open_in: store.OpenIn, run: Running }
+priv struct Asking { names: Vec<str>, answers: Map<str, str>, url: str, open_in: store.OpenIn, run: Running }
 
 fn Launcher.press(mut l: Launcher, key: Key, mods: Mods, now_ms: u64, mut out: Vec<Request>) needs { rank.Libm } {
     l.menu = .None
@@ -91,7 +92,7 @@ fn Launcher.path_of(l: Launcher, item: Item) -> Option<str> {
 
 fn Launcher.press_enter(mut l: Launcher, cmd: bool, now_ms: u64, mut out: Vec<Request>) needs { rank.Libm } {
     let .Some(item) = l.target() else {
-        if l.mode == .All && !trim(l.query).is_empty() { l.enter(.Files, now_ms, mut out) }
+        if l.mode == .All && !rank.trim(l.query).is_empty() { l.enter(.Files, now_ms, mut out) }
         return
     }
     if cmd && l.path_of(item) is .Some(path) {
@@ -265,15 +266,15 @@ priv fn view_of(command: str) -> Option<View> {
     }
 }
 
-priv struct Question { title: str, message: str, action: live.SystemAction }
+priv struct Question { title: str, message: str, yes: str, action: live.SystemAction }
 
 priv fn question_of(command: str) -> Option<Question> {
     let unsaved = "macOS will close all apps. Unsaved work may be lost."
     match command {
-        "system.empty_trash" => .Some(Question { title: "Empty Trash?", message: "This permanently deletes everything in your Trash.", action: .EmptyTrash }),
-        "system.restart" => .Some(Question { title: "Restart your Mac?", message: unsaved, action: .Restart }),
-        "system.shut_down" => .Some(Question { title: "Shut down your Mac?", message: unsaved, action: .ShutDown }),
-        "system.log_out" => .Some(Question { title: "Log out of your account?", message: "macOS will close all apps in this session.", action: .LogOut }),
+        "system.empty_trash" => .Some(Question { title: "Empty Trash?", message: "This permanently deletes everything in your Trash.", yes: "Empty Trash", action: .EmptyTrash }),
+        "system.restart" => .Some(Question { title: "Restart your Mac?", message: unsaved, yes: "Restart", action: .Restart }),
+        "system.shut_down" => .Some(Question { title: "Shut down your Mac?", message: unsaved, yes: "Shut Down", action: .ShutDown }),
+        "system.log_out" => .Some(Question { title: "Log out of your account?", message: "macOS will close all apps in this session.", yes: "Log Out", action: .LogOut }),
         _ => .None,
     }
 }
@@ -293,7 +294,7 @@ fn Launcher.run_command(mut l: Launcher, id: str, move run: Running, now_ms: u64
     if question_of(id) is .Some(question) {
         run.next = .Confirmed(question.action)
         out.push(.Hide)
-        out.push(.Confirm { number: l.start(move run), title: question.title, message: question.message })
+        out.push(.Confirm { number: l.start(move run), title: question.title, message: question.message, yes: question.yes })
         return
     }
     match id {
@@ -310,7 +311,7 @@ fn Launcher.run_command(mut l: Launcher, id: str, move run: Running, now_ms: u64
             out.push(.System { number: l.start(move run), action: if id == "system.lock" { .Lock } else { .Sleep } })
         }
         _ => if id.starts_with(PANE) {
-            out.push(.OpenPane { number: l.start(move run), url: "x-apple.systempreferences:${id[PANE.len()..id.len()]}" })
+            out.push(.OpenPane { number: l.start(move run), pane: id[PANE.len()..id.len()].clone() })
         }
     }
 }
@@ -321,17 +322,17 @@ fn Launcher.run_quicklink(mut l: Launcher, at: u64, move run: Running, mut out: 
     let open_in = l.lists.quicklinks[at].open_in
     if names.is_empty() {
         out.push(.Hide)
-        out.push(.OpenQuicklink { number: l.start(move run), url, open_in })
+        out.push(.OpenQuicklink { number: l.start(move run), url, answers: Map.new<str, str>(), open_in })
         return
     }
     l.view = .Placeholder(names[0].clone())
-    l.asking = .Some(Asking { names, answers: [], url, open_in, run })
+    l.asking = .Some(Asking { names, answers: Map.new<str, str>(), url, open_in, run })
 }
 
 fn Launcher.answer(mut l: Launcher, move text: str, mut out: Vec<Request>) {
     let .Some(asking) = std.mem.take(mut l.asking) else { return }
     let given = asking.answers.len()
-    asking.answers.push(Answer { name: asking.names[given].clone(), text })
+    asking.answers.insert(asking.names[given].clone(), text)
     if given + 1 < asking.names.len() {
         l.view = .Placeholder(asking.names[given + 1].clone())
         l.asking = .Some(asking)
@@ -340,7 +341,7 @@ fn Launcher.answer(mut l: Launcher, move text: str, mut out: Vec<Request>) {
     l.view = .Palette
     let Asking { answers, url, open_in, run, .. } = move asking
     out.push(.Hide)
-    out.push(.OpenQuicklink { number: l.start(move run), url: fill(url, answers), open_in })
+    out.push(.OpenQuicklink { number: l.start(move run), url, answers, open_in })
 }
 
 fn Launcher.cancel_asking(mut l: Launcher, now_ms: u64, mut out: Vec<Request>) {
@@ -369,10 +370,7 @@ fn Launcher.succeed(mut l: Launcher, move run: Running, now_ms: u64, mut out: Ve
     if !run.message.is_empty() && !run.quiet { l.say(run.message, run.message_ms, now_ms) }
     match run.next {
         .Nothing | .CopyLatest => {}
-        .Paste => {
-            out.push(.Hide)
-            out.push(.Paste)
-        }
+        .Paste => l.paste(mut out),
         .PasteSoon => l.paste_at = .Some(now_ms + run.message_ms),
         .LoadLists => l.load_lists(mut out),
         .LoadClipboard => l.load_clipboard(mut out),
@@ -382,6 +380,11 @@ fn Launcher.succeed(mut l: Launcher, move run: Running, now_ms: u64, mut out: Ve
         }
     }
     l.finish(move run, .Executed, now_ms, mut out)
+}
+
+fn Launcher.paste(mut l: Launcher, mut out: Vec<Request>) {
+    out.push(.Hide)
+    out.push(.Paste(l.start(Running { number: 0 })))
 }
 
 fn Launcher.fail(mut l: Launcher, number: u64, why: str, now_ms: u64, mut out: Vec<Request>) needs { rank.Libm } {
@@ -414,10 +417,10 @@ fn Launcher.record_execution(l: Launcher, e: Execution, outcome: Outcome, error:
     o.push("outcome", string(match outcome { .Filter => "filter", .Executed => "executed", .Cancelled => "cancelled" }))
     o.push("success", .Bool { value: error.is_none() })
     if error is .Some(why) { o.push("error", string(why)) }
-    o.push("duration_ms", number(now_ms - e.started_ms))
+    o.push("duration_ms", number(now_ms.saturating_sub(e.started_ms)))
     o.push("q", string(e.query))
     o.push("result_count", number(e.rows))
-    o.push("dwell_ms", number(now_ms - e.session.started_ms))
+    o.push("dwell_ms", number(now_ms.saturating_sub(e.session.started_ms)))
     o.push("kind_filter", kind_name(e.filter))
     out.push(.Record(store.Event { ts: now_ms, session_id: e.session.id.clone(), kind: "execute", data: o.finish() }))
 }

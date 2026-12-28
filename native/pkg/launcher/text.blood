@@ -3,25 +3,10 @@ namespace launcher
 priv const LONGEST: u64 = 80
 priv const CUT: u64 = 77
 
-// What JavaScript's `trim` and `\s` take for a space.
-priv fn is_space(c: std.text.Char) -> bool { c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c)) }
-
-priv fn trim_start(s: str) -> view str {
-    for (at, c) in std.text.char_indices(s) { if !is_space(c) { return s[at..s.len()] } }
-    s[s.len()..s.len()]
-}
-
-priv fn trim(s: str) -> view str {
-    let head: view str = trim_start(s)
-    let end: u64 = 0
-    for (at, c) in std.text.char_indices(head) { if !is_space(c) { end = at + std.text.decode_char(head, at).len } }
-    head[0..end]
-}
-
 priv fn units(c: std.text.Char) -> u64 { if c > 0xffff { 2 } else { 1 } }
 
 priv fn is_searchable(query: str) -> bool {
-    let q: view str = trim(query)
+    let q: view str = rank.trim(query)
     let n: u64 = 0
     for c in q.chars() { n += units(c) }
     n >= 2 || q.starts_with("/")
@@ -33,7 +18,7 @@ priv fn one_line(text: str) -> str {
     let kept: u64 = 0
     let gap = false
     for c in text.chars() {
-        if is_space(c) {
+        if rank.is_space(c) {
             gap = n > 0
             continue
         }
@@ -80,8 +65,6 @@ priv fn git_text(git: live.GitInfo) -> str {
 
 priv fn after_dot(s: str) -> str { if s.is_empty() { "" } else { " · $s" } }
 
-pub struct Answer { pub name: str, pub text: str }
-
 priv fn placeholders(url: str) -> Vec<str> {
     let out: Vec<str> = []
     let at: u64 = 0
@@ -92,22 +75,5 @@ priv fn placeholders(url: str) -> Vec<str> {
         let name = url[open + 1..close].clone()
         if !out.contains(name) { out.push(name) }
     }
-    out
-}
-
-priv fn fill(url: str, answers: Vec<Answer>) -> str {
-    let out = ""
-    let at: u64 = 0
-    while (try url.find_from("{", at)) is .Ok(open) {
-        let .Ok(close) = try url.find_from("}", open) else { break }
-        let name: view str = url[open + 1..close]
-        out.push(url[at..open])
-        at = close + 1
-        match (answers.find_index { a => a.name == name }) {
-            .Some(i) => out.push(answers[i].text),
-            .None => out.push(url[open..at]),
-        }
-    }
-    out.push(url[at..url.len()])
     out
 }

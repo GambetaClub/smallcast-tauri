@@ -1,7 +1,7 @@
 namespace rank
 
 /// The C library's maths, which the app's JavaScript and Rust both call: other versions differ in the last bit.
-pub extern service Libm {
+pub shareable extern service Libm {
     fn exp32(x: f32) -> f32 = "expf";
     fn ln32(x: f32) -> f32 = "logf";
     fn exp(x: f64) -> f64 = "exp";

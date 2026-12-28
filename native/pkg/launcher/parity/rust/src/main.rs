@@ -69,16 +69,6 @@ mod commands {
     include!(concat!(env!("OUT_DIR"), "/commands.rs"));
 }
 
-mod actions {
-    use std::collections::HashMap;
-
-    include!(concat!(env!("OUT_DIR"), "/actions.rs"));
-
-    pub fn fill(template: &str, args: &HashMap<String, String>) -> String {
-        substitute_placeholders(template, args)
-    }
-}
-
 use serde_json::{json, Value};
 use std::{future::Future, io::BufRead, pin::pin, sync::RwLock, task};
 
@@ -90,9 +80,6 @@ fn main() {
 }
 
 fn answer(op: Value) -> Value {
-    if let Some(url) = op["url"].as_str() {
-        return json!(actions::fill(url, &serde_json::from_value(op["answers"].clone()).unwrap()));
-    }
     *apps::INSTALLED.lock().unwrap() = serde_json::from_value(op["apps"].clone()).unwrap();
     let store = RwLock::new(serde_json::from_value(op).unwrap());
     let list = pin!(commands::list_palette(commands::StoreState(&store)));
