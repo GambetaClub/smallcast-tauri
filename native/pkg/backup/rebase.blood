@@ -1,0 +1,123 @@
+namespace backup
+
+priv struct Change { path: str, added: bool, removed: bool }
+
+// Call with the store's lock held and nothing left to commit.
+priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
+    needs { live.Programs, std.sys.Fs } fails { live.Failed, std.sys.IoError } {
+    let .Some(theirs) = commit_at(root, tracking(c))? else { return }
+    let ours = said(git(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
+    let shared = line_of(root, ["merge-base", theirs.clone(), ours.clone()])?
+    // The newest commit of ours the remote is known to have had. If it no longer has it, someone forced a push over it.
+    let had = line_of(root, ["merge-base", "--fork-point", tracking(c), ours.clone()])?
+    let from = theirs.clone()
+    if had is .Some(known) && !(shared is .Some(s) && s == known) {
+        if !overwritten_too {
+            fail live.Failed {
+                why: "Another machine replaced the backup. Click Pull to take its version and lose what only this machine had backed up, or Force Push to put yours back.",
+            }
+        }
+        from = known.clone()
+    }
+    clear_merge(root)?
+    errdefer { clear_merge(root) ?? () }
+    done(git(root, ["worktree", "add", "--quiet", "--detach", merge_dir(root), ours.clone()])?, "git worktree")?
+    // No file here is ever renamed, but git takes a new one for a deleted one with the same text. Its default strategy cannot be told not to.
+    let ran = git_in_merge(root, ["rebase", "--strategy=recursive", "-Xno-renames", "--onto", theirs, from])?
+    if !succeeded(ran) {
+        fail live.Failed {
+            why: "Pull/rebase failed — resolve manually with `git` in ${git_dir(root)}, or click Force Push to overwrite remote: ${complaint(ran)}",
+        }
+    }
+    let after = said(git_in_merge(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
+    if after != ours {
+        apply(root, changes(root, c, ours, after)?)?
+        // Last: until HEAD moves, a run cut short is committed as our own change, and the same rebase then settles it.
+        done(git(root, ["reset", "--mixed", "--quiet", after])?, "git reset")?
+    }
+    clear_merge(root)?
+}
+
+priv fn clear_merge(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in [merge_dir(root), std.path.join(git_dir(root), "worktrees/merge")] {
+        if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+    }
+}
+
+priv fn changes(root: str, c: store.BackupConfig, ours: str, after: str) -> Vec<Change>
+    needs { live.Programs } fails { live.Failed } {
+    let args: Vec<str> = ["diff-tree", "-r", "-z", "--no-renames", "--name-status", ours.clone(), after.clone()]
+    args.append_move(backed_up(c))
+    // "M\0path\0A\0path\0"
+    let parts = said(git(root, args)?, "git diff-tree")?.split("\0")
+    let out: Vec<Change> = []
+    let i = 0u64
+    while i + 1 < parts.len() {
+        out.push(Change { path: parts[i + 1].clone(), added: parts[i] == "A", removed: parts[i] == "D" })
+        i += 2
+    }
+    out
+}
+
+priv fn apply(root: str, all: Vec<Change>) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
+    for x in all { if !x.removed { check(root, x)? } }
+    for x in all {
+        if !x.removed { continue }
+        std.sys.Fs.remove(std.path.join(root, x.path))?
+        drop_empty_folders(root, x.path)
+    }
+    for x in all { if !x.removed { place(root, x.path)? } }
+}
+
+// Everything is checked before the first live file changes.
+priv fn check(root: str, x: Change) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
+    let live_path = std.path.join(root, x.path)
+    if x.added && ((try std.sys.Fs.lstat(live_path)) is .Ok(st)) && !(st.kind is .Dir) {
+        fail live.Failed { why: "The backup has ${x.path}, and the one here was never backed up because git ignores it. Move it away first." }
+    }
+    if !x.path.ends_with(".json") || x.path.starts_with("themes/") { return }
+    // Another machine can have pushed conflict markers, and the store refuses to open such a file.
+    let bytes = std.sys.Fs.read(std.path.join(merge_dir(root), x.path))?
+    let _ = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject }) catch {
+        e => fail live.Failed { why: "The backup's ${x.path} is damaged (${e.format_in(bytes)}). Click Force Push to overwrite remote." }
+    }
+}
+
+priv fn place(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = std.path.join(merge_dir(root), path)
+    let to = std.path.join(root, path)
+    make_dir(std.path.parent(to) ?? root.clone())?
+    match std.sys.Fs.lstat(from)?.kind {
+        .Dir => {}
+        .File => replace(to, std.sys.Fs.read(from)?)?,
+        _ => std.sys.Fs.rename(from, to)?,
+    }
+}
+
+// The name must end in `.tmp`, which the backup ignores.
+priv fn replace(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.tmp"
+    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+    {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.rename(tmp, path)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+}
+
+priv fn make_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return }
+    make_dir(std.path.parent(path) catch { NotFound {} => { return } })?
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+}
+
+priv fn drop_empty_folders(root: str, path: str) needs { std.sys.Fs } {
+    let .Ok(dir) = try std.path.parent(path) else { return }
+    let full = std.path.join(root, dir)
+    if dir.is_empty() || dir == "." || !((try std.sys.Fs.list(full)) is .Ok(left) && left.is_empty()) { return }
+    std.sys.Fs.remove_tree(full) ?? ()
+    drop_empty_folders(root, dir)
+}
