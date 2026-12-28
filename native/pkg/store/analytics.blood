@@ -1,0 +1,176 @@
+namespace store
+
+/// One line of `analytics.jsonl`; `ts` is Unix milliseconds.
+pub struct Event { pub ts: u64, pub session_id: str, pub kind: str, pub data: std.json.Value }
+
+pub struct Tally { pub name: str, pub count: u64 }
+
+pub struct ItemTally { pub name: str, pub kind: str, pub count: u64 }
+
+pub struct Summary {
+    pub total_events: u64,
+    pub opens: u64,
+    pub executes: u64,
+    pub no_results: u64,
+    pub success_rate: Option<f64>,
+    pub top_queries: Vec<Tally>,
+    pub top_items: Vec<ItemTally>,
+    pub kind_breakdown: Vec<Tally>,
+    pub daily_opens: Vec<Tally>,
+    pub avg_dwell_ms: Option<u64>,
+    pub first_event_ts: Option<u64>,
+    pub last_event_ts: Option<u64>,
+}
+
+pub fn events_path(root: str) -> str { std.path.join(root, "analytics.jsonl") }
+
+pub fn append_events(root: str, events: Vec<Event>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if events.is_empty() { return }
+    make_dir(root)?
+    let held = lock(root)?
+    defer std.sys.Fs.close_quiet(move held)
+    let path = events_path(root)
+    let out = std.bytes.Bytes.new()
+    if ends_mid_line(path)? { out.push_str("\n") }
+    for e in events {
+        let o = std.json.object()
+        o.push("ts", std.json.Value.from_u64(e.ts))
+        o.push("session_id", json_text(e.session_id))
+        o.push("kind", json_text(e.kind))
+        o.push("data", e.data)
+        out.push_str(o.finish().encode())
+        out.push_str("\n")
+    }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, PRIVATE_FILE)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, out)?
+}
+
+/// Whether an earlier append was cut short, so that the next one must start a new line.
+priv fn ends_mid_line(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return false }
+        _ => ?,
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    size > 0 && std.sys.Fs.read_exact_at(fd, size - 1, 1)?[0] != '\n'
+}
+
+/// The events among the last `limit` lines, newest first.
+pub fn recent_events(root: str, limit: u64) -> Vec<std.json.Value>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let lines = event_lines(root)?
+    let out: Vec<std.json.Value> = []
+    for i in 0..std.num.min(limit, lines.len()) {
+        if (try parse(lines[lines.len() - 1 - i])) is .Ok(v) { out.push(v.clone()) }
+    }
+    out
+}
+
+pub fn clear_events(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(root)? { return }
+    let held = lock(root)?
+    defer std.sys.Fs.close_quiet(move held)
+    try { std.sys.Fs.remove(events_path(root))? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => {}
+        _ => ?,
+    }
+}
+
+pub fn summarize_events(root: str) -> Summary needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = Summary {
+        total_events: 0, opens: 0, executes: 0, no_results: 0, success_rate: .None, top_queries: [], top_items: [],
+        kind_breakdown: [], daily_opens: [], avg_dwell_ms: .None, first_event_ts: .None, last_event_ts: .None,
+    }
+    let queries = Map.new<str, u64>()
+    let items = Map.new<(str, str), u64>()
+    let kinds = Map.new<str, u64>()
+    let days = Map.new<str, u64>()
+    let successes = 0u64
+    let dwell_sum = 0u64
+    let dwell_count = 0u64
+    for line in event_lines(root)? {
+        let .Ok(ev) = try parse(line) else { continue }
+        s.total_events += 1
+        let kind = member_text(ev, "kind") ?? ""
+        let ts = member_count(ev, "ts")
+        if ts is .Some(t) {
+            s.first_event_ts = .Some(std.num.min(t, s.first_event_ts ?? t))
+            s.last_event_ts = .Some(std.num.max(t, s.last_event_ts ?? t))
+        }
+        let data = ev.get_view("data")
+        if kind == "open" {
+            s.opens += 1
+            if ts is .Some(t) { bump(mut days, day_of(t)) }
+            continue
+        }
+        if kind != "execute" && kind != "no_results" { continue }
+        if data is .Some(d) && member_count(d, "dwell_ms") is .Some(ms) {
+            dwell_sum = dwell_sum.saturating_add(ms)
+            dwell_count += 1
+        }
+        if kind == "no_results" {
+            s.no_results += 1
+            continue
+        }
+        s.executes += 1
+        let item_kind = "unknown"
+        let item_name = "(unnamed)"
+        if data is .Some(d) {
+            if d.get_view("success") is .Some(ok) && (ok.as_bool() ?? false) { successes += 1 }
+            let q = std.text.lower(trim(member_text(d, "q") ?? ""))
+            if !q.is_empty() { bump(mut queries, q) }
+            item_kind = member_text(d, "kind") ?? item_kind
+            item_name = member_text(d, "name") ?? item_name
+        }
+        bump(mut kinds, item_kind.clone())
+        bump(mut items, (item_kind, item_name))
+    }
+    if s.executes > 0 { s.success_rate = .Some(successes.to_f64() / s.executes.to_f64()) }
+    if dwell_count > 0 { s.avg_dwell_ms = .Some(dwell_sum / dwell_count) }
+    s.top_queries = ranked(queries)
+    s.top_queries.truncate(10)
+    s.kind_breakdown = ranked(kinds)
+    s.top_items = [ItemTally { kind: k.0.clone(), name: k.1.clone(), count: n } for (k, n) in items.entries()]
+    s.top_items.sort_by { a, b => b.count.cmp(a.count).then(a.name.cmp(b.name)).then(a.kind.cmp(b.kind)) }
+    s.top_items.truncate(10)
+    s.daily_opens = [Tally { name: name.clone(), count } for (name, count) in days.entries()]
+    s.daily_opens.sort_by { a, b => a.name.cmp(b.name) }
+    if s.daily_opens.len() > 30 { s.daily_opens.drop_front(s.daily_opens.len() - 30) }
+    s
+}
+
+priv fn event_lines(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    try { std.sys.Fs.read_text(events_path(root))?.lines() } catch {
+        std.sys.IoError { kind: .NotFound, .. } => [],
+        _ => ?,
+    }
+}
+
+priv fn bump<K: Eq + Hash>(mut m: Map<K, u64>, move key: K) {
+    let n = m.get(key) ?? 0
+    m.insert(move key, n + 1)
+}
+
+priv fn ranked(m: Map<str, u64>) -> Vec<Tally> {
+    let out = [Tally { name: name.clone(), count } for (name, count) in m.entries()]
+    out.sort_by { a, b => b.count.cmp(a.count).then(a.name.cmp(b.name)) }
+    out
+}
+
+priv fn day_of(ms: u64) -> str {
+    let d = std.time.civil_from_days((ms / 86_400_000).to_i64())
+    let out: str = ""
+    out.push_u64_pad_start(d.year.to_u64(), 4, ZERO)
+    out.push("-")
+    out.push_u64_pad_start(d.month.to_u64(), 2, ZERO)
+    out.push("-")
+    out.push_u64_pad_start(d.day.to_u64(), 2, ZERO)
+    out
+}
+
+priv fn member_count(v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_u64()
+}

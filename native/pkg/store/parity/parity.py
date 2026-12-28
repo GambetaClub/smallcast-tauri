@@ -1,0 +1,509 @@
+import json
+import os
+import random
+import re
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
+from pathlib import Path
+
+SEEDS = int(sys.argv[3]) if len(sys.argv) > 3 else 600
+WORK = Path(tempfile.mkdtemp(prefix="parity-"))
+WORK.chmod(0o755)
+BLOOD, RUST = (shutil.copy(program, WORK / name) for program, name in zip(sys.argv[1:3], ["blood", "rust"]))
+
+ID = r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+TIME = r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3}|\.\d{6}|\.\d{9})?\+00:00"
+OLD = "2026-01-01T00:00:00Z"
+
+
+class Mismatch(Exception):
+    pass
+
+
+def check(ok, what):
+    if not ok:
+        raise Mismatch(what)
+
+
+def mask(text):
+    return re.sub(f'"{TIME}"', '"TIME"', re.sub(f'"{ID}"', '"ID"', text))
+
+
+def run(program, base, ops, home=None, **options):
+    base.mkdir(exist_ok=True)
+    home = home or base
+    script = base / "ops.json"
+    script.write_text(json.dumps(ops))
+    root = base / "smallcast"
+    if program == BLOOD:
+        argv = [BLOOD, root, home, script]
+    else:
+        argv = [RUST, script]
+    env = {"HOME": str(home), "XDG_DATA_HOME": str(base)}
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, **options)
+    results = [json.loads(mask(line), parse_float=str) for line in done.stdout.split("\n") if line]
+    return done, results
+
+
+def results_of(program, base, ops, home=None, **options):
+    done, results = run(program, base, ops, home, **options)
+    check(done.returncode == 0, f"{Path(program).name} exited {done.returncode}: {done.stderr}")
+    return results
+
+
+def without_ties(op, result):
+    """The Rust version leaves skills of one name, and a skill and a link to it, in directory order."""
+    if op["op"] != "skills":
+        return result
+    out = []
+    for _, tie in groupby(result, lambda s: (s["source"] == "user", s["name"].lower())):
+        paths = [(Path(s["path"]).resolve(), s) for s in tie]
+        out += sorted([s | {"path": str(p), "id": f"{s['source']}:{p.parent.name}"} for p, s in paths], key=lambda s: s["path"])
+    return out
+
+
+def files(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def event_line(line):
+    try:
+        return json.loads(line, parse_float=str)
+    except ValueError:
+        return line
+
+
+def parsed(name, data):
+    text = mask(data.decode())
+    if name.endswith(".jsonl"):
+        return [event_line(line) for line in text.split("\n")]
+    return json.loads(text, parse_float=str, object_pairs_hook=lambda pairs: ("object", pairs))
+
+
+def same_files(want_root, got_root):
+    want, got = files(want_root), files(got_root)
+    check(want.keys() == got.keys(), f"files {sorted(want)} != {sorted(got)}")
+    for name in want:
+        a, b = parsed(name, want[name]), parsed(name, got[name])
+        check(a == b, f"{name}\n  want {a}\n  got  {b}")
+        if name.endswith(".json"):
+            check(mask(want[name].decode()) == mask(got[name].decode()), f"{name}: same JSON, other bytes")
+
+
+def private(root):
+    for p in [root, *root.rglob("*")]:
+        want = 0o700 if p.is_dir() else 0o600
+        check(p.stat().st_mode & 0o777 == want, f"{p} has mode {p.stat().st_mode & 0o777:o}")
+
+
+# Random sequences
+
+WORDS = [
+    "alpha", "Beta", "GAMMA", "déjà", "ÀÉ", "日本", "😀", "e\u0301", '"', "\\", "/", "\n", "\r\n", "\t", "\b", "\f", "\0",
+    "\x1f", "\x7f", "\u2028", "\u00a0", "\u3000", " ", "<&>", "{x}", "\ufeff", "0", "null",
+]
+
+
+def words(r, most=5):
+    return "".join(r.choice(WORDS) for _ in range(r.randint(0, most)))
+
+
+def url(r):
+    parts = [
+        "https://example.com/", "?q=", '{argument name="q"}', '{argument name="q w" default="x"}', "{argument}", "{plain}",
+        '{argument default="x" name="last"}', '{argument name="open}', '{argument name=""}', '{argument name="é"', "}", "é",
+    ]
+    return "".join(r.choice(parts) for _ in range(r.randint(1, 5)))
+
+
+def some(r, value):
+    return {} if r.random() < 0.4 else value
+
+
+def keyword(r):
+    return some(r, {"keyword": r.choice([None, "", "  ", "\u00a0", "kw", words(r)])})
+
+
+def shuffled(r, value):
+    pairs = list(value.items())
+    r.shuffle(pairs)
+    return dict(pairs)
+
+
+def stored_item(r, n, body):
+    item = {"id": f"old-{n}", "name": words(r), body: words(r), "created_at": OLD, "updated_at": OLD}
+    item |= some(r, {"deleted": r.random() < 0.3}) | some(r, {"rev": r.choice([0, 7, 2**53 + 1])}) | keyword(r)
+    if body == "text":
+        item |= some(r, {"sensitive": r.random() < 0.5})
+    else:
+        item |= some(r, {"open_in": r.choice(["default_browser", "chrome", "safari"])})
+    return shuffled(r, item)
+
+
+def stored_config(r):
+    config = {"active_workspace": "w1", "workspaces": [{"id": "w1", "name": words(r)}]}
+    config["workspaces"][0] |= some(r, {"color": r.choice([None, "#fff"])})
+    for flag in ["show_vite_inline", "show_docker_inline", "show_snippets_inline", "check_updates_on_launch"]:
+        config |= some(r, {flag: r.random() < 0.5})
+    config |= some(r, {"screenshot_dirs": [words(r) for _ in range(r.randint(0, 2))]})
+    backup = some(r, {"enabled": True}) | some(r, {"branch": "b"}) | some(r, {"last_error": r.choice([None, "e"])})
+    config |= some(r, {"backup": backup | some(r, {"last_synced_ms": r.choice([None, 1])})})
+    return shuffled(r, config)
+
+
+def dump(r, path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=r.random() < 0.5, indent=r.choice([None, 1, 4])))
+
+
+def seed_store(r, root):
+    dump(r, root / "config.json", stored_config(r))
+    dump(r, root / "workspaces/w1/snippets.json", [stored_item(r, n, "text") for n in range(r.randint(0, 5))])
+    dump(r, root / "workspaces/w1/quicklinks.json", [stored_item(r, n, "url") for n in range(r.randint(0, 5))])
+    entries = [
+        shuffled(r, {"id": f"clip-{n}", "text": f"{n}{words(r)}", "copied_at": OLD} | some(r, {"char_count": n}))
+        for n in range(r.choice([0, 3, 199, 205]))
+    ]
+    dump(r, root / "clipboard.json", entries)
+    lines = r.choices(["", "{}", "[1]", "{broken", '{"kind":"open"}', '{"kind":"open","ts":1.5}'], k=r.randint(0, 6))
+    (root / "analytics.jsonl").write_text("".join(line + r.choice(["\n", "\r\n"]) for line in lines))
+
+
+def seed_home(r, home):
+    home.mkdir()
+    if r.random() < 0.5:
+        (home / "Pictures/Screenshots").mkdir(parents=True)
+    dirs = [home / ".claude/skills" / f"own{n}" for n in range(r.randint(0, 3))]
+    for plugin in ["one", "two"][: r.randint(0, 2)]:
+        dirs += [home / f".claude/plugins/cache/market/{plugin}/1.0/skills/s{n}" for n in range(r.randint(1, 3))]
+    bodies = []
+    for n, d in enumerate(dirs):
+        d.mkdir(parents=True)
+        body = d / "SKILL.md"
+        body.write_bytes(skill(r, n).encode())
+        bodies.append(str(body))
+    if dirs and r.random() < 0.5:
+        (home / ".claude/skills").mkdir(parents=True, exist_ok=True)
+        (home / ".claude/skills/zlink").symlink_to(dirs[-1])
+    return bodies
+
+
+def skill(r, n):
+    end = r.choice(["\n", "\r\n"])
+    q = r.choice(["", '"', "'"])
+    lines = [r.choice(["---", "--- ", "\ufeff---", "----", "# none"])]
+    lines += r.sample([f"name: {q}Skill {n}{q}", "description: says é", "other: x", "name:", "", "  more", "\tand more "], 5)
+    lines += [r.choice(["---", " ---\u00a0", "", "--"]), "", "\u3000# Body", words(r)]
+    return end.join(lines)
+
+
+def export(r, path):
+    entries = []
+    for _ in range(r.randint(0, 6)):
+        entry = some(r, {"name": r.choice([words(r), 3])}) | keyword(r)
+        entry |= r.choice([{"text": words(r)}, {"link": url(r)}, {"url": url(r)}, {"link": 1, "url": url(r)}, {}])
+        entry |= some(r, {"openWith": r.choice(["com.google.Chrome", "com.apple.Safari", "org.other", None])})
+        entries.append(r.choice([entry, entry, entry, entry, 5]))
+    path.write_text(r.choice([json.dumps(entries)] * 8 + ["{}", "[", ""]))
+    return str(path)
+
+
+def event(r):
+    day = 86_400_000
+    kind = r.choice(["App", "Snippet", "Command"])
+    data = some(r, {"kind": kind, "name": f"{kind} {r.randint(0, 6)}"}) | some(r, {"success": r.choice([True, False, 1])})
+    data |= some(r, {"q": r.choice(["Ab", " ab ", "É", "\u00a0é", "", 4, words(r)])})
+    data |= some(r, {"dwell_ms": r.choice([5, 1200, -1, 2.5, 10**12])}) | some(r, {"nested": [1.0, {"z": None, "a": words(r)}]})
+    return {
+        "ts": 1_700_000_000_000 + r.randint(0, 45) * day + r.randint(0, day),
+        "session_id": words(r),
+        "kind": r.choice(["open", "open", "execute", "execute", "execute", "no_results", "close"]),
+        "data": r.choice([data] * 9 + [None]),
+    }
+
+
+def target(r):
+    return r.choice([{"nth": r.randint(0, 6)}, {"nth": 0}, {"id": f"old-{r.randint(0, 5)}"}])
+
+
+def operation(r, home, skills):
+    snippet = lambda: keyword(r) | some(r, {"sensitive": r.random() < 0.5})
+    link = lambda: keyword(r) | some(r, {"open_in": r.choice(["default_browser", "chrome", "safari"])})
+    kinds = [
+        lambda: {"op": "create_snippet", "name": words(r), "text": words(r, 20)} | snippet(),
+        lambda: {"op": "update_snippet"} | target(r) | some(r, {"name": words(r)}) | some(r, {"text": words(r)}) | snippet(),
+        lambda: {"op": "delete_snippet"} | target(r),
+        lambda: {"op": "create_quicklink", "name": words(r), "url": url(r)} | link(),
+        lambda: {"op": "update_quicklink"} | target(r) | some(r, {"name": words(r)}) | some(r, {"url": url(r)}) | link(),
+        lambda: {"op": "delete_quicklink"} | target(r),
+        lambda: {"op": "items"},
+        lambda: {"op": "config"},
+        lambda: {"op": "set_config"} | some(r, {"show_vite_inline": r.random() < 0.5}) | some(r, {"remote": words(r)})
+        | some(r, {"last_synced_ms": r.choice([None, 2**53 + 1])}) | some(r, {"last_error": r.choice([None, words(r)])})
+        | some(r, {"github_repos": [words(r) for _ in range(r.randint(0, 3))]}),
+        lambda: {"op": "import", "path": export(r, home / f"export-{r.randrange(10**9)}.json")},
+        lambda: {"op": "clip_record", "text": r.choice(["a", "b", "c", words(r), "é" * 25_000, "é" * 25_000 + "x"])},
+        lambda: {"op": "clip_record", "text": r.choice(["a", "b", "c", words(r)])},
+        lambda: {"op": "clip_suppress", "text": r.choice(["a", "b"])},
+        lambda: {"op": "clip_delete", "nth": r.randint(0, 3)},
+        lambda: {"op": "clip_entries"},
+        lambda: {"op": "append", "events": [event(r) for _ in range(r.randint(0, 12))]},
+        lambda: {"op": "append", "events": [event(r) for _ in range(r.randint(0, 12))]},
+        lambda: {"op": "recent", "limit": r.randint(0, 20)},
+        lambda: {"op": "summary"},
+        lambda: {"op": r.choice(["clip_clear", "clear_events"])} if r.random() < 0.3 else {"op": "summary"},
+        lambda: {"op": "skills"},
+        lambda: {"op": "skill_body", "path": r.choice(skills + [str(home / "none")])},
+    ]
+    return r.choice(kinds)()
+
+
+def sequence(seed):
+    r = random.Random(seed)
+    base = WORK / f"seed-{seed}"
+    base.mkdir()
+    home = base / "home"
+    skills = seed_home(r, home)
+    seeded = r.random() < 0.5
+    if seeded:
+        seed_store(r, base / "start")
+    parts = [[operation(r, home, skills) for _ in range(r.randint(3, 8))] for _ in range(3)]
+    try:
+        reference = None
+        for order in ["RRR", "BBB", "RBR", "BRB"]:
+            work = base / order
+            work.mkdir()
+            if seeded:
+                shutil.copytree(base / "start", work / "smallcast")
+            results = []
+            for who, ops in zip(order, parts):
+                results += results_of(BLOOD if who == "B" else RUST, work, ops, home)
+            if order == "RRR":
+                reference = results
+                continue
+            for op, want, got in zip(sum(parts, []), reference, results, strict=True):
+                check(without_ties(op, want) == without_ties(op, got), f"{order} {op}\n  want {want}\n  got  {got}")
+            (work / "smallcast").mkdir(exist_ok=True)
+            (base / "RRR/smallcast").mkdir(exist_ok=True)
+            same_files(base / "RRR/smallcast", work / "smallcast")
+            if order == "BBB" and not seeded:
+                private(work / "smallcast")
+    except Mismatch as e:
+        return f"seed {seed}: {e}"
+    shutil.rmtree(base)
+    return None
+
+
+# Damaged stores
+
+SNIPPET = {"id": "s", "name": "n", "text": "t", "created_at": OLD, "updated_at": OLD}
+LINK = {"id": "q", "name": "n", "url": "u", "created_at": OLD, "updated_at": OLD}
+CLIP = {"id": "c", "text": "t", "copied_at": OLD}
+CONFIG = {"active_workspace": "w", "workspaces": [{"id": "w", "name": "W"}], "screenshot_dirs": []}
+STORE = {
+    "config.json": (CONFIG, [{"op": "set_config", "remote": "r"}]),
+    "workspaces/w/snippets.json": ([SNIPPET], [{"op": "create_snippet", "name": "a", "text": "b"}, {"op": "delete_snippet", "id": "s"}]),
+    "workspaces/w/quicklinks.json": ([LINK], [{"op": "create_quicklink", "name": "a", "url": "b"}, {"op": "delete_quicklink", "id": "q"}]),
+    "clipboard.json": ([CLIP], [{"op": "clip_record", "text": "new"}, {"op": "clip_clear"}]),
+}
+RUST_REPLACES = {"config.json", "clipboard.json"}
+
+
+def store_at(base):
+    root = base / "smallcast"
+    for name, (value, _) in STORE.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+    return root
+
+
+def refuses(base, name, options=None):
+    root = base / "smallcast"
+    before = files(root)
+    results = results_of(BLOOD, base, STORE[name][1], **(options or {}))
+    check(all(r == {"error": True} for r in results), f"{name}: accepted {results}")
+    check(files(root) == before, f"{name}: files changed")
+
+
+def broken_file(base, damage):
+    for name in STORE:
+        ours, theirs = base / f"b-{Path(name).stem}", base / f"r-{Path(name).stem}"
+        for side in ours, theirs:
+            path = store_at(side) / name
+            path.write_bytes(damage(path.read_bytes()))
+        refuses(ours, name)
+        damaged = (theirs / "smallcast" / name).read_bytes()
+        results = results_of(RUST, theirs, STORE[name][1])
+        kept = (theirs / "smallcast" / name).read_bytes() == damaged
+        check(kept == (name not in RUST_REPLACES), f"{name}: the Rust version changed what it does")
+        if name not in RUST_REPLACES:
+            check(all(r == {"error": True} for r in results), f"{name}: Rust accepted {results}")
+
+
+def truncated(base):
+    broken_file(base, lambda data: data[:-1])
+
+
+def empty(base):
+    broken_file(base, lambda data: b"")
+
+
+def missing_required(base):
+    broken_file(base, lambda data: data.replace(b'"name"', b'"nom"').replace(b'"copied_at"', b'"at"'))
+
+
+def lone_surrogate(base):
+    broken_file(base, lambda data: data.replace(b'"n"', b'"\\ud800"').replace(b'"W"', b'"\\ud800"').replace(b'"t"', b'"\\ud800"'))
+
+
+def missing_optional(base):
+    ops = [op for _, ops in STORE.values() for op in ops]
+    for side, program in ("b", BLOOD), ("r", RUST):
+        store_at(base / side)
+        results_of(program, base / side, ops[:-1])
+    same_files(base / "r/smallcast", base / "b/smallcast")
+
+
+def unknown_fields(base):
+    extra = ["future", "zz"]
+    text = '"future": [1.50, {"b": 1, "a": 12345678901234567890123}], "zz": null'
+    changed = {
+        "config.json": [{"op": "set_config", "remote": "r"}],
+        "workspaces/w/snippets.json": [{"op": "update_snippet", "id": "s", "name": "x"}, {"op": "delete_snippet", "id": "s"}],
+        "workspaces/w/quicklinks.json": [{"op": "update_quicklink", "id": "q", "url": "x"}, {"op": "delete_quicklink", "id": "q"}],
+        "clipboard.json": [{"op": "clip_record", "text": "new"}, {"op": "clip_record", "text": "t"}],
+    }
+    for side, program in ("b", BLOOD), ("r", RUST):
+        root = store_at(base / side)
+        for name in STORE:
+            path = root / name
+            path.write_text(re.sub(r"\{(?=\")", "{" + text + ", ", path.read_text()).replace('"screenshot_dirs"', f'"backup": {{{text}}}, "screenshot_dirs"'))
+        results_of(program, base / side, sum(changed.values(), []))
+    known_only = lambda pairs: ("object", [p for p in pairs if p[0] not in extra])
+    for name in STORE:
+        ours, theirs = (mask((base / side / "smallcast" / name).read_text()) for side in "br")
+        check("future" not in theirs, f"{name}: the Rust version now keeps unknown fields")
+        check(ours.count('"future"') == {"config.json": 3}.get(name, 1), f"{name}: unknown fields lost\n{ours}")
+        for value in ["12345678901234567890123", "1.50", '"zz": null']:
+            check(ours.count(value) == ours.count('"future"'), f"{name}: {value} changed\n{ours}")
+        a = json.loads(ours, object_pairs_hook=known_only)
+        b = json.loads(theirs, object_pairs_hook=known_only)
+        check(a == b, f"{name}\n  want {b}\n  got  {a}")
+
+
+def half_written_temp(base):
+    ops = [op for _, ops in STORE.values() for op in ops]
+    for side, program in ("b", BLOOD), ("r", RUST):
+        root = store_at(base / side)
+        for name in STORE:
+            (root / f"{name}.tmp").write_text('[{"id": "ha')
+        results_of(program, base / side, ops)
+    same_files(base / "r/smallcast", base / "b/smallcast")
+
+
+def read_only(base):
+    ops = [op for _, ops in STORE.values() for op in ops]
+    for side in "br":
+        root = store_at(base / side)
+        (base / side / "ops.json").write_text("")
+        (base / side / "ops.json").chmod(0o666)
+        for d in [root, *(p for p in root.rglob("*") if p.is_dir())]:
+            d.chmod(0o555)
+    user = {"user": 65534, "group": 65534, "extra_groups": []} if os.getuid() == 0 else {}
+    for name in STORE:
+        refuses(base / "b", name, user)
+    before = files(base / "r/smallcast")
+    results_of(RUST, base / "r", ops, **user)
+    check(files(base / "r/smallcast") == before, "the Rust version changed a read-only store")
+    for side in "br":
+        for d in [base / side / "smallcast", *(base / side / "smallcast").rglob("*")]:
+            d.chmod(0o755)
+
+
+def small_files(handler):
+    def prepare():
+        signal.signal(signal.SIGXFSZ, handler)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+
+    return {"preexec_fn": prepare, "restore_signals": False}
+
+
+BIG = [{"op": "create_snippet", "name": "big", "text": "x" * 20_000}]
+
+
+def killed_mid_write(base):
+    root = store_at(base)
+    before = files(root)
+    done, _ = run(BLOOD, base, BIG, **small_files(signal.SIG_DFL))
+    check(done.returncode == -signal.SIGXFSZ, f"was not killed: {done.returncode}")
+    after = files(root)
+    check(len(after.pop("workspaces/w/snippets.json.tmp", b"")) == 8192 and after == before, "a crash changed the store")
+    results_of(BLOOD, base, BIG)
+    check(set(files(root)) == set(before), "the temp file was left behind")
+
+
+def disk_full(base):
+    root = store_at(base)
+    before = files(root)
+    results = results_of(BLOOD, base, BIG, **small_files(signal.SIG_IGN))
+    check(results == [{"error": True}] and files(root) == before, f"a full disk changed the store: {results}")
+
+
+def two_writers(base):
+    root = store_at(base)
+    ops = [{"op": "create_snippet", "name": "a", "text": "b"}, {"op": "clip_record", "text": "%d %d"}, {"op": "append", "events": [event(random.Random(1))]}]
+    script = lambda who: [op | ({"text": f"{who} {n}"} if op["op"] == "clip_record" else {}) for n in range(40) for op in ops]
+    sides = [base / f"home{n}" for n in range(4)]
+    for side in sides:
+        side.mkdir()
+        (side / "smallcast").symlink_to(root)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda side: results_of(BLOOD, side, script(side.name)), sides))
+    counts = [len(json.loads((root / name).read_text())) for name in ["workspaces/w/snippets.json", "clipboard.json"]]
+    counts.append(len((root / "analytics.jsonl").read_text().split("\n")) - 1)
+    check(counts == [161, 161, 160], f"writes were lost: {counts}")
+
+
+def cut_event_line(base):
+    ops = [{"op": "append", "events": [event(random.Random(1))]}, {"op": "summary"}]
+    counts = {}
+    for side, program in ("b", BLOOD), ("r", RUST):
+        (store_at(base / side) / "analytics.jsonl").write_text('{"kind":"open"}\n{"kind":"op')
+        counts[side] = results_of(program, base / side, ops)[1]["total_events"]
+    check(counts == {"b": 2, "r": 1}, f"events counted: {counts}")
+
+
+DAMAGE = [
+    truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
+    killed_mid_write, disk_full, two_writers, cut_event_line,
+]
+
+
+def damage(case):
+    base = WORK / case.__name__
+    base.mkdir()
+    try:
+        case(base)
+    except Mismatch as e:
+        return f"{case.__name__}: {e}"
+    return None
+
+
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    failures = [f for f in pool.map(damage, DAMAGE) if f]
+    print(f"damage cases: {len(DAMAGE)}, failed: {len(failures)}")
+    wrong = [f for f in pool.map(sequence, range(SEEDS)) if f]
+    print(f"sequences: {SEEDS}, each run as RRR, BBB, RBR and BRB (R = Rust, B = Blood); mismatches: {len(wrong)}")
+for f in (failures + wrong)[:10]:
+    print(f[:3000])
+if failures or wrong:
+    print(f"kept: {WORK}")
+    sys.exit(1)
+shutil.rmtree(WORK)

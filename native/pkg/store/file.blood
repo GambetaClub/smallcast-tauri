@@ -1,0 +1,80 @@
+namespace store
+
+/// A file that exists and cannot be read as what it should hold. It is never written over.
+pub struct Corrupt { pub path: str, pub why: str }
+
+pub struct Missing { pub id: str }
+
+priv const ZERO: std.text.Char = std.text.Char(48)
+priv const PRIVATE_FILE: u32 = 0o600
+priv const PRIVATE_DIR: u32 = 0o700
+
+/// Holds off every other writer of `root` until the descriptor closes.
+priv fn lock(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(root, .Read)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    fd
+}
+
+priv fn read(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return .None }
+        _ => ?,
+    }
+    try { .Some(parse(bytes)?) } catch {
+        e => fail Corrupt { path: path.clone(), why: e.format_in(bytes) }
+    }
+}
+
+// The name must end in `.tmp`: the backup ignores those, so a crash cannot push private data.
+priv fn write(path: str, v: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.tmp"
+    try { std.sys.Fs.remove(tmp)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => {}
+        _ => ?,
+    }
+    errdefer remove_quiet(tmp)
+    write_new(tmp, pretty(v))?
+    std.sys.Fs.rename(tmp, path)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+}
+
+priv fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, PRIVATE_FILE)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn remove_quiet(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) ?? ()
+}
+
+priv fn make_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return }
+    make_dir(std.path.parent(path) catch { NotFound {} => { return } })?
+    try { std.sys.Fs.create_dir_mode(path, PRIVATE_DIR)? } catch {
+        std.sys.IoError { kind: .Exists, .. } => {}
+        _ => ?,
+    }
+}
+
+priv fn now() -> str needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    let part = (ns % 1_000_000_000).to_u64()
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: ns - ns % 1_000_000_000 })
+    let out = whole[0..whole.len() - 1].clone()
+    if part % 1_000 != 0 {
+        out.push(".")
+        out.push_u64_pad_start(part, 9, ZERO)
+    } else if part % 1_000_000 != 0 {
+        out.push(".")
+        out.push_u64_pad_start(part / 1_000, 6, ZERO)
+    } else if part != 0 {
+        out.push(".")
+        out.push_u64_pad_start(part / 1_000_000, 3, ZERO)
+    }
+    out.push("+00:00")
+    out
+}
