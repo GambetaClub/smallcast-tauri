@@ -64,23 +64,23 @@ priv fn is_weekend(at_ms: u64) -> u64 {
     if (at_ms / 1000 / DAY_SECONDS + 3) % 7 < 5 { 0 } else { 1 }
 }
 
-priv fn affinity(counts: Vec<u32>, at: u64) -> f32 {
+priv fn affinity(counts: Vec<u32>, at: u64) -> f32 needs { Libm } {
     let total: u32 = 0
     for n in counts { total += n }
     let buckets = counts.len().to_f32()
-    ln32((counts[at].to_f32() + 1.0) / (total.to_f32() + buckets)) - ln32(1.0 / buckets)
+    Libm.ln32((counts[at].to_f32() + 1.0) / (total.to_f32() + buckets)) - Libm.ln32(1.0 / buckets)
 }
 
-priv fn features(s: ItemStats, kind_total: u32, now_ms: u64) -> [f32; 7] {
+priv fn features(s: ItemStats, kind_total: u32, now_ms: u64) -> [f32; 7] needs { Libm } {
     let age_ms = if now_ms > s.last_used_ms { now_ms - s.last_used_ms } else { 0 }
     [
         1.0,
-        ln32(1.0 + s.exec_count.to_f32()),
-        exp32(-(age_ms.to_f32() / 3_600_000.0) / HALF_LIFE_HOURS),
+        Libm.ln32(1.0 + s.exec_count.to_f32()),
+        Libm.exp32(-(age_ms.to_f32() / 3_600_000.0) / HALF_LIFE_HOURS),
         affinity(s.tod_counts, part_of_day(now_ms)),
         affinity(s.dow_counts, is_weekend(now_ms)),
         if age_ms > 0 && age_ms <= SESSION_MS { 1.0 } else { 0.0 },
-        ln32(1.0 + kind_total.to_f32()),
+        Libm.ln32(1.0 + kind_total.to_f32()),
     ]
 }
 
@@ -90,13 +90,13 @@ priv fn dot(w: Vec<f32>, f: [f32; 7]) -> f32 {
     sum
 }
 
-priv fn sigmoid(x: f32) -> f32 {
-    if x >= 0.0 { return 1.0 / (1.0 + exp32(-x)) }
-    let e = exp32(x)
+priv fn sigmoid(x: f32) -> f32 needs { Libm } {
+    if x >= 0.0 { return 1.0 / (1.0 + Libm.exp32(-x)) }
+    let e = Libm.exp32(x)
     e / (1.0 + e)
 }
 
-pub fn Model.scores(m: Model, now_ms: u64) -> Map<str, f32> {
+pub fn Model.scores(m: Model, now_ms: u64) -> Map<str, f32> needs { Libm } {
     let out: Map<str, f32> = Map.new()
     m.items.for_each { key, s =>
         if s.exec_count > 0 {
@@ -139,7 +139,7 @@ fn Model.count(mut m: Model, e: Event) {
     m.kind_counts.insert(e.kind.clone(), (m.kind_counts.get(e.kind) ?? 0) + 1)
 }
 
-fn Model.learn(mut m: Model, better: [f32; 7], worse: [f32; 7]) {
+fn Model.learn(mut m: Model, better: [f32; 7], worse: [f32; 7]) needs { Libm } {
     let p = sigmoid(dot(m.weights, worse) - dot(m.weights, better))
     for i in 0..FEATURES {
         let gradient = p * (worse[i] - better[i]) + 2.0 * L2 * m.weights[i]
@@ -147,7 +147,7 @@ fn Model.learn(mut m: Model, better: [f32; 7], worse: [f32; 7]) {
     }
 }
 
-pub fn Model.train(log: str, now_ms: u64) -> Model {
+pub fn Model.train(log: str, now_ms: u64) -> Model needs { Libm } {
     let m = Model.new()
     m.trained_at_ms = now_ms
     let events: Vec<Event> = []

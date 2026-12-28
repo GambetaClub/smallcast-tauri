@@ -113,7 +113,7 @@ fn Index.order_empty(ix: Index, filter: Option<Kind>, mut out: Results) {
     let items = ix.items
     for i in 0..items.len() { if shows(items[i], filter) { out.order.push(i.to_u32()) } }
     if filter is .Some(.Clipboard) { return }
-    tim_sort(mut out.order, mut out.sorter, { x, y =>
+    stable_sort(mut out.order, mut out.sorter, { x, y =>
         let a = ix.items[x.to_u64()]
         let b = ix.items[y.to_u64()]
         if a.usage != b.usage { a.usage > b.usage } else { by_recency(a, b) }
@@ -124,10 +124,10 @@ fn Index.order_short(ix: Index, filter: Option<Kind>, mut out: Results) {
     for i in 0..ix.items.len() {
         if shows(ix.items[i], filter) && ix.starts_word(ix.items[i], out.query) { out.order.push(i.to_u32()) }
     }
-    tim_sort(mut out.order, mut out.sorter, { x, y => by_recency(ix.items[x.to_u64()], ix.items[y.to_u64()]) })
+    stable_sort(mut out.order, mut out.sorter, { x, y => by_recency(ix.items[x.to_u64()], ix.items[y.to_u64()]) })
 }
 
-fn Index.order_fuzzy(ix: Index, filter: Option<Kind>, mut out: Results) {
+fn Index.order_fuzzy(ix: Index, filter: Option<Kind>, mut out: Results) needs { Libm } {
     out.matcher.search(out.query, ix.units, ix.fields)
     out.scores.clear()
     for i in 0..ix.items.len() {
@@ -136,7 +136,7 @@ fn Index.order_fuzzy(ix: Index, filter: Option<Kind>, mut out: Results) {
         if score.is_some() && shows(ix.items[i], filter) { out.order.push(i.to_u32()) }
     }
     let scores: [f64] = out.scores
-    tim_sort(mut out.order, mut out.sorter, { x, y =>
+    stable_sort(mut out.order, mut out.sorter, { x, y =>
         let a = scores[x.to_u64()]
         let b = scores[y.to_u64()]
         if a != b { a < b } else { x < y }
@@ -148,7 +148,7 @@ fn Index.order_fuzzy(ix: Index, filter: Option<Kind>, mut out: Results) {
         if item.recent != 0 { out.scores[i.to_u64()] -= 0.18 }
     }
     let scores: [f64] = out.scores
-    tim_sort(mut out.order, mut out.sorter, { x, y =>
+    stable_sort(mut out.order, mut out.sorter, { x, y =>
         let gap = scores[x.to_u64()] - scores[y.to_u64()]
         if gap.abs() > 0.02 { gap < 0.0 } else { by_kind_and_name(ix.items[x.to_u64()], ix.items[y.to_u64()]) }
     })
@@ -162,7 +162,7 @@ fn Index.group_by_bucket(ix: Index, mut out: Results) {
         if item.recent != 0 && ix.starts_word(item, out.query) { out.buckets[i.to_u64()] = RECENT_BUCKET }
     }
     let buckets: [u8] = out.buckets
-    tim_sort(mut out.order, mut out.sorter, { x, y =>
+    stable_sort(mut out.order, mut out.sorter, { x, y =>
         let a = buckets[x.to_u64()]
         let b = buckets[y.to_u64()]
         if a != b { a < b } else { a == RECENT_BUCKET && ix.items[x.to_u64()].recent > ix.items[y.to_u64()].recent }
@@ -174,7 +174,7 @@ priv fn shows(item: Item, filter: Option<Kind>) -> bool {
 }
 
 /// Fills `out.rows` for one keystroke. `files` counts the caller's file rows for this same query.
-pub fn Index.query(ix: Index, text: str, filter: Option<Kind>, files: u64, mut out: Results) {
+pub fn Index.query(ix: Index, text: str, filter: Option<Kind>, files: u64, mut out: Results) needs { Libm } {
     out.rows.clear()
     out.calc = .None
     out.order.clear()

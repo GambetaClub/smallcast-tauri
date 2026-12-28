@@ -10,7 +10,7 @@ pub struct Calc { pub expr: str, pub result: str, pub raw: f64 }
 
 struct Calculator { text: Vec<u16> = [], next: Vec<u16> = [], code: std.bytes.Bytes = std.bytes.Bytes.new() }
 
-pub fn evaluate(input: str) -> Option<Calc> {
+pub fn evaluate(input: str) -> Option<Calc> needs { Libm } {
     let c = Calculator {}
     c.run(input)
 }
@@ -169,7 +169,7 @@ priv fn is_expression(t: [u16]) -> bool {
     has_value && has_operator
 }
 
-fn Calculator.run(mut c: Calculator, input: str) -> Option<Calc> {
+fn Calculator.run(mut c: Calculator, input: str) -> Option<Calc> needs { Libm } {
     let s: view str = trim(input)
     if s.is_empty() || utf16_len(s) > MAX_INPUT { return .None }
     c.text.clear()
@@ -203,7 +203,7 @@ priv struct Refused {}
 priv struct Parser { code: [u8], at: u64, constants: [f64; 4] }
 
 @derive(Copy)
-priv struct Operand { value: f64, function: Option<u64> = .None, constant: Option<u64> = .None }
+priv struct Operand { value: f64, function: Option<u64> = .None, constant: Option<u64> = .None, missing: bool = false }
 
 fn Parser.peek(mut p: Parser) -> u8 fails { Refused } {
     while p.at < p.code.len() {
@@ -227,13 +227,13 @@ fn Parser.peek(mut p: Parser) -> u8 fails { Refused } {
 
 fn Parser.is(p: Parser, want: u8, ahead: u64) -> bool { p.at + ahead < p.code.len() && p.code[p.at + ahead] == want }
 
-fn Parser.whole(mut p: Parser) -> f64 fails { Refused } {
+fn Parser.whole(mut p: Parser) -> f64 needs { Libm } fails { Refused } {
     let result = p.sequence()?
     if p.peek()? != 0 || result.function.is_some() { fail Refused {} }
     result.value
 }
 
-fn Parser.sequence(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.sequence(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let result = p.sum()?
     while p.peek()? == ',' {
         p.at += 1
@@ -243,7 +243,7 @@ fn Parser.sequence(mut p: Parser) -> Operand fails { Refused } {
     result
 }
 
-fn Parser.sum(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.sum(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let left = p.product()?
     while true {
         let op = p.peek()?
@@ -256,7 +256,7 @@ fn Parser.sum(mut p: Parser) -> Operand fails { Refused } {
     left
 }
 
-fn Parser.product(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.product(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let left = p.power()?
     while true {
         let op = p.peek()?
@@ -268,7 +268,7 @@ fn Parser.product(mut p: Parser) -> Operand fails { Refused } {
     left
 }
 
-fn Parser.power(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.power(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let first = p.peek()?
     let signed = (first == '+' || first == '-') && !p.is(first, 1)
     let base = p.unary()?
@@ -279,7 +279,7 @@ fn Parser.power(mut p: Parser) -> Operand fails { Refused } {
     Operand { value: js_pow(base.value, exponent.value) }
 }
 
-fn Parser.unary(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.unary(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let op = p.peek()?
     if op != '+' && op != '-' { return p.postfix()? }
     if p.is(op, 1) {
@@ -299,7 +299,7 @@ fn Parser.step(mut p: Parser, target: Operand, op: u8) -> f64 fails { Refused } 
     p.constants[slot]
 }
 
-fn Parser.postfix(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.postfix(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let operand = p.call()?
     let op = p.peek()?
     if (op != '+' && op != '-') || !p.is(op, 1) { return operand }
@@ -308,9 +308,16 @@ fn Parser.postfix(mut p: Parser) -> Operand fails { Refused } {
     Operand { value: operand.value }
 }
 
-fn Parser.call(mut p: Parser) -> Operand fails { Refused } {
+fn Parser.call(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let callee = p.primary()?
-    while p.peek()? == '(' {
+    while true {
+        let next = p.peek()?
+        if next == '.' {
+            if callee.missing { fail Refused {} }
+            callee = p.member()?
+            continue
+        }
+        if next != '(' { break }
         p.at += 1
         let args: [f64; 2] = [std.f64.NAN, std.f64.NAN]
         let least = std.f64.INFINITY
@@ -336,7 +343,15 @@ fn Parser.call(mut p: Parser) -> Operand fails { Refused } {
     callee
 }
 
-fn Parser.primary(mut p: Parser) -> Operand fails { Refused } {
+// No name the calculator accepts is a property of a number or a function, so the original reads undefined.
+fn Parser.member(mut p: Parser) -> Operand fails { Refused } {
+    p.at += 1
+    if !std.text.is_ascii_alpha(p.peek()?) { fail Refused {} }
+    while p.at < p.code.len() && std.text.is_ascii_alnum(p.code[p.at]) { p.at += 1 }
+    Operand { value: std.f64.NAN, missing: true }
+}
+
+fn Parser.primary(mut p: Parser) -> Operand needs { Libm } fails { Refused } {
     let c = p.peek()?
     if c == '(' {
         p.at += 1
@@ -387,24 +402,20 @@ fn Parser.number(mut p: Parser) -> f64 fails { Refused } {
     std.num.parse_f64_bytes(p.code[from..p.at]) catch { std.Malformed { .. } => fail Refused {} }
 }
 
-priv fn js_pow(x: f64, y: f64) -> f64 {
-    if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) { std.f64.NAN } else { std.f64.pow(x, y) }
-}
-
-priv fn apply(function: u64, x: f64) -> f64 {
+priv fn apply(function: u64, x: f64) -> f64 needs { Libm } {
     match function {
         0 => x.abs(),
         1 => x.ceil(),
         2 => x.floor(),
         3 => std.f64.copysign(if x - x.floor() >= 0.5 { x.ceil() } else { x.floor() }, x),
         4 => x.sqrt(),
-        5 => x.ln(),
-        6 => x.log2(),
-        7 => x.log10(),
-        8 => x.exp(),
-        9 => x.sin(),
-        10 => x.cos(),
-        _ => x.tan(),
+        5 => Libm.ln(x),
+        6 => Libm.log2(x),
+        7 => Libm.log10(x),
+        8 => Libm.exp(x),
+        9 => Libm.sin(x),
+        10 => Libm.cos(x),
+        _ => Libm.tan(x),
     }
 }
 

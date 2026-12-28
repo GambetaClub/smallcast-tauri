@@ -2,8 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+jsc=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+if [[ ! -x $jsc ]]; then
+  echo "parity/run.sh needs macOS: the app's JavaScript runs in the system JavaScriptCore, and $jsc is missing" >&2
+  exit 1
+fi
+
 npm ci --silent
 node original.mjs
 cargo build --quiet --release --locked --manifest-path recommend/Cargo.toml
-(cd .. && blood build rank.cli.main -o parity/out/rank)
-node compare.mjs out/rank recommend/target/release/recommend-reference
+(cd ../tools && blood build rank.cli.main -o ../parity/out/rank)
+node compare.mjs "$jsc" out/rank recommend/target/release/recommend-reference

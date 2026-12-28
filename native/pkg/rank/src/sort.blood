@@ -1,269 +1,90 @@
 namespace rank
 
-priv const MIN_GALLOP: u64 = 7
+priv const SHORT_RUN: u64 = 8
+priv const FORCED_RUN: u64 = 64
 
-struct Sorter { tmp: Vec<u32> = [], runs: Vec<Span> = [], gallop: u64 = 0 }
+@derive(Copy)
+priv struct Run { from: u64, power: u64 }
 
-priv fn gallop_left(a: [u32], key: u32, hint: u64, less: (u32, u32) -> bool) -> u64 {
-    let last: u64 = 0
-    let ofs: u64 = 1
-    let lo: u64 = 0
-    let hi: u64 = 0
-    if less(a[hint], key) {
-        let max = a.len() - hint
-        while ofs < max && less(a[hint + ofs], key) {
-            last = ofs
-            ofs = ofs * 2 + 1
-        }
-        lo = hint + last + 1
-        hi = hint + std.num.min(ofs, max)
-    } else {
-        let max = hint + 1
-        while ofs < max && !less(a[hint - ofs], key) {
-            last = ofs
-            ofs = ofs * 2 + 1
-        }
-        lo = max - std.num.min(ofs, max)
-        hi = hint - last
-    }
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if less(a[mid], key) { lo = mid + 1 } else { hi = mid }
-    }
-    hi
-}
+struct Sorter { merged: Vec<u32> = [], runs: Vec<Run> = [] }
 
-priv fn gallop_right(a: [u32], key: u32, hint: u64, less: (u32, u32) -> bool) -> u64 {
-    let last: u64 = 0
-    let ofs: u64 = 1
-    let lo: u64 = 0
-    let hi: u64 = 0
-    if less(key, a[hint]) {
-        let max = hint + 1
-        while ofs < max && less(key, a[hint - ofs]) {
-            last = ofs
-            ofs = ofs * 2 + 1
+priv fn insertion_sort(mut v: Vec<u32>, from: u64, sorted_to: u64, to: u64, less: (u32, u32) -> bool) {
+    for i in sorted_to..to {
+        let value = v[i]
+        let left = from
+        let right = i
+        while left < right {
+            let mid = left + (right - left) / 2
+            if less(value, v[mid]) { right = mid } else { left = mid + 1 }
         }
-        lo = max - std.num.min(ofs, max)
-        hi = hint - last
-    } else {
-        let max = a.len() - hint
-        while ofs < max && !less(key, a[hint + ofs]) {
-            last = ofs
-            ofs = ofs * 2 + 1
-        }
-        lo = hint + last + 1
-        hi = hint + std.num.min(ofs, max)
-    }
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if less(key, a[mid]) { hi = mid } else { lo = mid + 1 }
-    }
-    hi
-}
-
-priv fn merge_low(mut v: Vec<u32>, mut s: Sorter, a: u64, a_len: u64, b_len: u64, less: (u32, u32) -> bool) {
-    s.tmp.clear()
-    for i in a..a + a_len { s.tmp.push(v[i]) }
-    let la = a_len
-    let lb = b_len - 1
-    let t: u64 = 0
-    let cur = a + a_len
-    let dest = a
-    v[dest] = v[cur]
-    dest += 1
-    cur += 1
-    let gallop = s.gallop
-    while la > 1 && lb > 0 {
-        let wins_a: u64 = 0
-        let wins_b: u64 = 0
-        while la > 1 && lb > 0 && wins_a < gallop && wins_b < gallop {
-            if less(v[cur], s.tmp[t]) {
-                v[dest] = v[cur]
-                cur += 1
-                lb -= 1
-                wins_b += 1
-                wins_a = 0
-            } else {
-                v[dest] = s.tmp[t]
-                t += 1
-                la -= 1
-                wins_a += 1
-                wins_b = 0
-            }
-            dest += 1
-        }
-        if la <= 1 || lb == 0 { break }
-        gallop += 1
-        let galloping = true
-        while galloping {
-            gallop = std.num.max(1, gallop - 1)
-            s.gallop = gallop
-            wins_a = gallop_right(s.tmp.view_of()[t..t + la], v[cur], 0, less)
-            for i in 0..wins_a { v[dest + i] = s.tmp[t + i] }
-            dest += wins_a
-            t += wins_a
-            la -= wins_a
-            if la <= 1 { break }
-            v[dest] = v[cur]
-            dest += 1
-            cur += 1
-            lb -= 1
-            if lb == 0 { break }
-            wins_b = gallop_left(v.view_of()[cur..cur + lb], s.tmp[t], 0, less)
-            for i in 0..wins_b { v[dest + i] = v[cur + i] }
-            dest += wins_b
-            cur += wins_b
-            lb -= wins_b
-            if lb == 0 { break }
-            v[dest] = s.tmp[t]
-            dest += 1
-            t += 1
-            la -= 1
-            if la == 1 { break }
-            galloping = wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP
-        }
-        if la <= 1 || lb == 0 { break }
-        gallop += 1
-        s.gallop = gallop
-    }
-    for i in 0..lb { v[dest + i] = v[cur + i] }
-    for i in 0..la { v[dest + lb + i] = s.tmp[t + i] }
-}
-
-priv fn merge_high(mut v: Vec<u32>, mut s: Sorter, a: u64, a_len: u64, b_len: u64, less: (u32, u32) -> bool) {
-    s.tmp.clear()
-    for i in a + a_len..a + a_len + b_len { s.tmp.push(v[i]) }
-    let la = a_len - 1
-    let lb = b_len
-    let end = a + a_len + b_len - 1
-    v[end] = v[a + la]
-    let gallop = s.gallop
-    while la > 0 && lb > 1 {
-        let wins_a: u64 = 0
-        let wins_b: u64 = 0
-        while la > 0 && lb > 1 && wins_a < gallop && wins_b < gallop {
-            end -= 1
-            if less(s.tmp[lb - 1], v[a + la - 1]) {
-                la -= 1
-                v[end] = v[a + la]
-                wins_a += 1
-                wins_b = 0
-            } else {
-                lb -= 1
-                v[end] = s.tmp[lb]
-                wins_b += 1
-                wins_a = 0
-            }
-        }
-        if la == 0 || lb <= 1 { break }
-        gallop += 1
-        let galloping = true
-        while galloping {
-            gallop = std.num.max(1, gallop - 1)
-            s.gallop = gallop
-            wins_a = la - gallop_right(v.view_of()[a..a + la], s.tmp[lb - 1], la - 1, less)
-            for i in 1..=wins_a { v[end - i] = v[a + la - i] }
-            end -= wins_a
-            la -= wins_a
-            if la == 0 { break }
-            end -= 1
-            lb -= 1
-            v[end] = s.tmp[lb]
-            if lb == 1 { break }
-            wins_b = lb - gallop_left(s.tmp.view_of()[0..lb], v[a + la - 1], lb - 1, less)
-            for i in 1..=wins_b { v[end - i] = s.tmp[lb - i] }
-            end -= wins_b
-            lb -= wins_b
-            if lb <= 1 { break }
-            end -= 1
-            la -= 1
-            v[end] = v[a + la]
-            if la == 0 { break }
-            galloping = wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP
-        }
-        if la == 0 || lb <= 1 { break }
-        gallop += 1
-        s.gallop = gallop
-    }
-    for i in 1..=la { v[end - i] = v[a + la - i] }
-    for i in 0..lb { v[a + i] = s.tmp[i] }
-}
-
-priv fn merge_at(mut v: Vec<u32>, mut s: Sorter, i: u64, less: (u32, u32) -> bool) {
-    let a = s.runs[i]
-    let b = s.runs[i + 1]
-    s.runs[i] = Span { from: a.from, to: b.to }
-    if i + 2 < s.runs.len() { s.runs[i + 1] = s.runs[i + 2] }
-    s.runs.truncate(s.runs.len() - 1)
-    let skip = gallop_right(v.view_of()[a.from..a.to], v[b.from], 0, less)
-    let from = a.from + skip
-    if from == a.to { return }
-    let b_len = gallop_left(v.view_of()[b.from..b.to], v[a.to - 1], b.len() - 1, less)
-    if b_len == 0 { return }
-    if a.to - from <= b_len {
-        merge_low(mut v, mut s, from, a.to - from, b_len, less)
-    } else {
-        merge_high(mut v, mut s, from, a.to - from, b_len, less)
+        for j in 0..i - left { v[i - j] = v[i - j - 1] }
+        v[left] = value
     }
 }
 
-priv fn balanced(runs: Vec<Span>, n: u64) -> bool {
-    n < 2 || runs[n - 2].len() > runs[n - 1].len() + runs[n].len()
+priv fn ordered_to(v: Vec<u32>, from: u64, less: (u32, u32) -> bool) -> u64 {
+    let to = from
+    while to < v.len() && !less(v[to], v[to - 1]) { to += 1 }
+    to
 }
 
-priv fn collapse(mut v: Vec<u32>, mut s: Sorter, all: bool, less: (u32, u32) -> bool) {
-    while s.runs.len() > 1 {
-        let n = s.runs.len() - 2
-        if all || !balanced(s.runs, n + 1) || !balanced(s.runs, n) {
-            if n > 0 && s.runs[n - 1].len() < s.runs[n + 1].len() { n -= 1 }
-        } else if s.runs[n].len() > s.runs[n + 1].len() {
-            break
-        }
-        merge_at(mut v, mut s, n, less)
+priv fn run_end(mut v: Vec<u32>, from: u64, less: (u32, u32) -> bool) -> u64 {
+    let to = ordered_to(v, from + 1, less)
+    if to - from <= SHORT_RUN {
+        let forced = std.num.min(from + FORCED_RUN, v.len())
+        insertion_sort(mut v, from, to, forced, less)
+        to = forced
     }
+    ordered_to(v, to, less)
 }
 
-// V8's TimSort step for step: the fuzzy comparator is not transitive, so the algorithm decides the order.
-priv fn tim_sort(mut v: Vec<u32>, mut s: Sorter, less: (u32, u32) -> bool) {
+priv fn merge(mut v: Vec<u32>, mut merged: Vec<u32>, from: u64, mid: u64, to: u64, less: (u32, u32) -> bool) {
+    merged.clear()
+    let left = from
+    let right = mid
+    while left < mid || right < to {
+        if right < to && (left >= mid || less(v[right], v[left])) {
+            merged.push(v[right])
+            right += 1
+        } else {
+            merged.push(v[left])
+            left += 1
+        }
+    }
+    for i in 0..merged.len() { v[from + i] = merged[i] }
+}
+
+priv fn boundary_power(from: u64, mid: u64, to: u64, n: u64) -> u64 {
+    (((from + mid) << 30) / n ^ ((mid + to) << 30) / n).leading_zeros()
+}
+
+// JavaScriptCore's arrayStableSort step for step (WebKit 7624.5.1.11.3, runtime/StableSort.h):
+// the fuzzy comparator is not transitive, so the algorithm decides the order.
+priv fn stable_sort(mut v: Vec<u32>, mut s: Sorter, less: (u32, u32) -> bool) {
     let n = v.len()
-    if n < 2 { return }
+    if n < SHORT_RUN {
+        insertion_sort(mut v, 0, std.num.min(1, n), n, less)
+        return
+    }
     s.runs.clear()
-    s.gallop = MIN_GALLOP
-    let min_run = n
-    let odd: u64 = 0
-    while min_run >= 64 {
-        odd = odd | (min_run & 1)
-        min_run = min_run >> 1
-    }
-    min_run += odd
-    let low: u64 = 0
-    while low < n {
-        let end = low + 1
-        if end < n {
-            let down = less(v[end], v[low])
-            end += 1
-            while end < n && less(v[end], v[end - 1]) == down { end += 1 }
-            if down {
-                for i in 0..(end - low) / 2 { v.swap(low + i, end - 1 - i) }
-            }
+    let from: u64 = 0
+    let to = run_end(mut v, 0, less)
+    while to < n {
+        let next = run_end(mut v, to, less)
+        let power = boundary_power(from, to, next, n)
+        while s.runs.len() > 0 && s.runs[s.runs.len() - 1].power > power {
+            from = merge_last(mut v, mut s, from, to, less)
         }
-        let forced = std.num.min(low + min_run, n)
-        while end < forced {
-            let pivot = v[end]
-            let left = low
-            let right = end
-            while left < right {
-                let mid = left + (right - left) / 2
-                if less(pivot, v[mid]) { right = mid } else { left = mid + 1 }
-            }
-            for i in 0..end - left { v[end - i] = v[end - i - 1] }
-            v[left] = pivot
-            end += 1
-        }
-        s.runs.push(Span { from: low, to: end })
-        collapse(mut v, mut s, false, less)
-        low = end
+        s.runs.push(Run { from, power })
+        from = to
+        to = next
     }
-    collapse(mut v, mut s, true, less)
+    while s.runs.len() > 0 { from = merge_last(mut v, mut s, from, to, less) }
+}
+
+priv fn merge_last(mut v: Vec<u32>, mut s: Sorter, mid: u64, to: u64, less: (u32, u32) -> bool) -> u64 {
+    let from = s.runs[s.runs.len() - 1].from
+    s.runs.truncate(s.runs.len() - 1)
+    merge(mut v, mut s.merged, from, mid, to, less)
+    from
 }

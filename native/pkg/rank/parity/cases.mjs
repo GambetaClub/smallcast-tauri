@@ -94,7 +94,7 @@ export function rankCase(keys) {
   const size = chance(0.05) ? int(3) : chance(0.1) ? 400 : 20 + int(130);
   const entries = times(size, (i) => entry(chance(0.6) ? pick(COMMON) : pick(KINDS), i));
   if (size > 10) times(int(6), () => {
-    const twin = structuredClone(pick(entries));
+    const twin = pick(entries);
     const copy = entry(twin.kind, size + int(1e6));
     for (const field of ["name", "project", "title", "text", "keyword", "subtitle"]) if (field in twin) copy[field] = twin[field];
     entries.push(copy);
@@ -144,7 +144,7 @@ export function calcCase() {
   if (roll < 0.36) return phrase(1 + int(3));
   if (roll < 0.4) return times(1 + int(9), () => pick([..."0123456789.+-*/(),^% exepi"])).join("");
   if (roll < 0.42) return body.repeat(30).slice(0, 195 + int(12));
-  if (roll < 0.44) return pick(["", " ", "/* 1 */ 2+3", "1//2", "pi++", "++pi*2", "--(e)", "(pi)++ + pi", "(abs)(-4)", "1)+(2", "max()", "min()", "2(3)", "-2^2", "(-2)^2", "10^20", "2^0.5*10^10", "1/3*10^10", "0*-1", "round(-0.4)", "round(-2.5)", "max(1,2,)", "max(,)", "10^-10/3", "2^1024", "1\u00a0+\u00a01"]);
+  if (roll < 0.44) return pick(["", " ", "/* 1 */ 2+3", "1//2", "pi++", "++pi*2", "--(e)", "(pi)++ + pi", "(abs)(-4)", "1)+(2", "max()", "min()", "2(3)", "-2^2", "(-2)^2", "10^20", "2^0.5*10^10", "1/3*10^10", "0*-1", "round(-0.4)", "round(-2.5)", "max(1,2,)", "max(,)", "1.5.e,2", "(2).pi.e,3", "abs.e-1,4", "1.5.e(2),5", "2 .5,6", "10^-10/3", "2^1024", "1\u00a0+\u00a01"]);
   return body;
 }
 

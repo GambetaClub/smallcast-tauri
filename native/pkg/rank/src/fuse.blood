@@ -123,13 +123,13 @@ fn Matcher.search(mut m: Matcher, pattern: [u16], units: Vec<u16>, fields: Vec<F
     }
 }
 
-fn Matcher.score(m: Matcher, fields: Vec<Field>, own: Span) -> Option<f64> {
+fn Matcher.score(m: Matcher, fields: Vec<Field>, own: Span) -> Option<f64> needs { Libm } {
     let any = false
     let score: f64 = 1.0
     for f in own.from..own.to {
         if m.matched[f] {
             any = true
-            score = score * std.f64.pow(m.totals[f], fields[f].exponent)
+            score = score * js_pow(m.totals[f], fields[f].exponent)
         }
     }
     if any { .Some(score) } else { .None }

@@ -5,6 +5,7 @@ priv const WORDS: [str; 24] = [
     "docker", "compose", "build", "deploy", "release", "invoice", "report", "budget", "travel", "recipe", "garden", "weather",
 ]
 priv const ENTRIES: u64 = 400
+priv const ROUNDS: u64 = 200
 priv const TYPED: [str; 5] = ["release notes", "dockr compose", "weathre report", "calendar", "12*(3+4)"]
 priv const LONG: str = "the quarterly budget report for the travel and garden clients, release notes included"
 
@@ -48,35 +49,6 @@ priv fn sample_index() -> rank.Index {
     ix
 }
 
-pub fn bench_keystroke(mut b: std.perf.Bencher) -> u64 {
-    let ix = sample_index()
-    let out = rank.Results.new()
-    let total: u64 = 0
-    let text: u64 = 0
-    let end: u64 = 0
-    while b.step() {
-        ix.query(TYPED[text][0..end], .None, 0, mut out)
-        total = total.wrapping_add(out.rows.len())
-        end += 1
-        if end > TYPED[text].len() {
-            end = 0
-            text = (text + 1) % TYPED.len()
-        }
-    }
-    total
-}
-
-pub fn bench_long_query(mut b: std.perf.Bencher) -> u64 {
-    let ix = sample_index()
-    let out = rank.Results.new()
-    let total: u64 = 0
-    while b.step() {
-        ix.query(LONG, .None, 0, mut out)
-        total = total.wrapping_add(out.rows.len())
-    }
-    total
-}
-
 pub fn bench_index(mut b: std.perf.Bencher) -> u64 {
     let entries = sample_entries()
     let total: u64 = 0
@@ -89,23 +61,30 @@ pub fn bench_index(mut b: std.perf.Bencher) -> u64 {
 
 priv fn percentile(sorted: Vec<u64>, p: u64) -> u64 { sorted[(sorted.len() - 1) * p / 100] }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn measure(label: str, queries: Vec<str>) needs { std.sys.Stdio, rank.Libm } fails { std.sys.IoError } {
     let ix = sample_index()
     let out = rank.Results.new()
-    let times: Vec<u64> = Vec.with_capacity(100_000)
+    let times: Vec<u64> = Vec.with_capacity(ROUNDS * queries.len())
     let allocations: u64 = 0
-    for round in 0..201u64 {
+    for round in 0..=ROUNDS {
         let before = std.perf.heap_allocs()
-        for text in TYPED {
-            for end in 0..=text.len() {
-                let start = std.perf.now_ns()
-                ix.query(text[0..end], .None, 0, mut out)
-                if round > 0 { times.push(std.perf.now_ns() - start) }
-            }
+        for text in queries {
+            let start = std.perf.now_ns()
+            ix.query(text, .None, 0, mut out)
+            if round > 0 { times.push(std.perf.now_ns() - start) }
         }
         if round > 0 { allocations += std.perf.heap_allocs() - before }
     }
     times.sort()
-    std.sys.Stdio.write_out("${times.len()} keystrokes over $ENTRIES entries, ns\n")?
+    std.sys.Stdio.write_out("${times.len()} $label over $ENTRIES entries, ns\n")?
     std.sys.Stdio.write_out("p50 ${percentile(times, 50)}  p95 ${percentile(times, 95)}  p99 ${percentile(times, 99)}  max ${percentile(times, 100)}  allocations $allocations\n")?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let typed: Vec<str> = []
+    for text in TYPED { for end in 0..=text.len() { typed.push(text[0..end].clone()) } }
+    provide { rank.Libm } {
+        measure("keystrokes", typed)?
+        measure("long queries", [LONG.clone()])?
+    }
 }

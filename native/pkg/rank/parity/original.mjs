@@ -32,7 +32,7 @@ const take = (name) => {
 };
 
 const module = `
-import Fuse from "fuse.js";
+import Fuse from "./node_modules/fuse.js/dist/fuse.mjs";
 import { isAgent, isApp, isClipboard, isCommand, isDocker, isFile, isGitHubIssue, isGitHubPr, isSkill, isVite } from "./types.gen.mjs";
 import { evaluateMath } from "./calc.gen.mjs";
 let recentsCache: any = {};
