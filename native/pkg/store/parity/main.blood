@@ -118,6 +118,7 @@ priv fn set_config(mut c: store.Config, op: std.json.Value) {
     c.show_vite_inline = flag(op, "show_vite_inline") ?? c.show_vite_inline
     c.enable_recommendations = flag(op, "enable_recommendations") ?? c.enable_recommendations
     c.backup.remote = maybe(op, "remote") ?? c.backup.remote.clone()
+    if op.get_view("auto_interval_min") is .Some(v) { c.backup.auto_interval_min = v.as_u64() ?? 0 }
     if op.get_view("last_synced_ms") is .Some(v) { c.backup.last_synced_ms = v.as_u64() }
     if op.get_view("last_error") is .Some(v) { c.backup.last_error = v.as_str() }
     if op.get_view("github_repos") is .Some(v) {

@@ -520,9 +520,19 @@ def unreadable_event_line(base):
     check(counts == {"b": (2, 2), "r": (0, 0)}, f"events read: {counts}")
 
 
+def too_large_setting(base):
+    root = store_at(base)
+    before = files(root)
+    over, kept, limit = results_of(BLOOD, base, [{"op": "set_config", "auto_interval_min": n} for n in (2**32,)] + [{"op": "config"}, {"op": "set_config", "auto_interval_min": 2**32 - 1}])
+    check(over == {"error": True} and kept["backup"]["auto_interval_min"] == 10, f"{over} {kept}")
+    check(limit["backup"]["auto_interval_min"] == 2**32 - 1 and files(root) != before, f"{limit}")
+    check(results_of(BLOOD, base, [{"op": "config"}]) == [limit], "a saved config could not be read")
+
+
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
     killed_mid_write, disk_full, two_writers, cut_event_line, rev_at_maximum, append_on_full_disk, unreadable_event_line,
+    too_large_setting,
 ]
 
 

@@ -43,7 +43,9 @@ pub fn Store.update_config(mut s: Store, change: (mut Config) -> ())
     defer std.sys.Fs.close_quiet(move held)
     let config = load_config(s.root, s.home)?
     change(mut config)
-    write(config_path(s.root), config.to_json())?
+    let path = config_path(s.root)
+    let _ = config_of(config.to_json(), s.home) catch { Shape { why } => fail Corrupt { path: path.clone(), why }, _ => ? }
+    write(path, config.to_json())?
     s.config = config
 }
 

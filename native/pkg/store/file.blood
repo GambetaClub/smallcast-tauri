@@ -1,6 +1,6 @@
 namespace store
 
-/// A corrupt file is never written over.
+/// A file the app cannot read, or a value it would not read back. The file is left as it is.
 pub struct Corrupt { pub path: str, pub why: str }
 
 pub struct Missing { pub id: str }
