@@ -1,0 +1,16 @@
+namespace smallcast
+
+pub shareable extern service NativeSys {
+    fn make_app() = "sc_make_app"
+    fn is_light() -> i32 = "sc_is_light"
+    fn prepare_panel(host: u64) = "sc_prepare_panel"
+    fn add_status_item() = "sc_add_status_item"
+    fn open_app(path: [u8]) = "sc_open_app"
+    fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+pub service Launcher { fn open(path: str) }
+
+pub layer Launcher.Workspace: Launcher needs { NativeSys } {
+    fn open(path: str) { NativeSys.open_app(std.bytes.of_str(path)) }
+}

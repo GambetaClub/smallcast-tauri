@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+app=$(cd "$(dirname "$0")" && pwd)
+build=$app/build
+kit=${HIDDEN_KIT:-$HOME/Code/personal/apps/gambeterm-blood/scripts}
+PATH=$HOME/.blood/bin:$PATH
+for source in hidden.m hidden_proof.swift; do
+  [ -f "$kit/$source" ] || { echo "check: $kit/$source is missing; set HIDDEN_KIT to the scripts folder of gambeterm-blood" >&2; exit 69; }
+done
+mkdir -p "$build"
+cd "$app"
+blood build --release smallcast.main -o build/smallcast-blood
+blood build --release smallcast.check.main -o build/check
+clang -O2 -fobjc-arc -Wall -Werror -dynamiclib -framework AppKit -o "$build/hidden.dylib" "$kit/hidden.m"
+[ "$build/hidden-proof" -nt "$kit/hidden_proof.swift" ] || swiftc -suppress-warnings -O -o "$build/hidden-proof" "$kit/hidden_proof.swift"
+
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+support="$home/Library/Application Support/smallcast-blood"
+mkdir -p "$support"
+if said=$(lockf -k "$support/lock" perl -e 'alarm 5; exec @ARGV' env HOME="$home" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/smallcast-blood" 2>&1); then
+  echo "FAIL  a second copy started" >&2; exit 1
+fi
+case $said in
+*"already running"*) echo "ok    a second copy is refused" ;;
+*) echo "FAIL  a second copy ended for another reason: $said" >&2; exit 1 ;;
+esac
+"$build/hidden-proof" env HOME="$home" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"

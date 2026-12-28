@@ -1,0 +1,46 @@
+namespace smallcast
+
+@derive(Eq)
+pub struct App {
+    pub name: str
+    pub folded: str
+    pub path: str
+}
+
+const FINDER: str = "/System/Library/CoreServices/Finder.app"
+const DEEPEST: u64 = 2
+
+priv fn add(mut apps: Vec<App>, path: str, file: str) {
+    let name = file[0..file.len() - ".app".len()].clone()
+    apps.push(App { folded: std.text.lower(name), name, path: path.clone() })
+}
+
+priv fn collect(folder: str, depth: u64, mut apps: Vec<App>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { .. } => return }
+    for entry in entries {
+        let path = std.path.join(folder, entry.name)
+        if entry.name.ends_with(".app") {
+            add(mut apps, path, entry.name)
+        } else if entry.kind is .Dir && depth < DEEPEST {
+            collect(path, depth + 1, mut apps)
+        }
+    }
+}
+
+pub fn installed_apps(home: str) -> Vec<App> needs { std.sys.Fs } {
+    let apps: Vec<App> = []
+    for root in ["/Applications", "/System/Applications", std.path.join(home, "Applications")] {
+        collect(root, 0, mut apps)
+    }
+    add(mut apps, FINDER, "Finder.app")
+    apps.sort_by { a, b => match a.folded.cmp(b.folded) { .Equal => a.path.cmp(b.path), other => other } }
+    apps
+}
+
+pub fn rank(apps: Vec<App>, query: str, mut found: Vec<u64>) {
+    let wanted = std.text.lower(query.trim())
+    found.clear()
+    for i in 0..apps.len() {
+        if apps[i].folded.starts_with(wanted) { found.push(i) }
+    }
+}

@@ -1,0 +1,206 @@
+namespace smallcast
+
+pub const WIDTH: f32 = 760.0
+pub const HEIGHT: f32 = 500.0
+pub const RADIUS: f32 = 14.0
+const SEARCH_H: f32 = 52.0
+const QUERY_H: f32 = 30.0
+const FOOTER_H: f32 = 32.0
+const LIST_GAP: f32 = 6.0
+const ROW_H: f32 = 48.0
+const ICON: f32 = 32.0
+const LIST_H: f32 = HEIGHT - SEARCH_H - FOOTER_H - 2.0 * LIST_GAP
+
+pub enum Msg {
+    Edit { change: ui.FieldChange }
+    Up
+    Down
+    Clear
+    Run
+    RunRow { row: u64 }
+    Point { y: f32 }
+    Scroll { dy: f32 }
+    Leave
+    Reset
+}
+
+@derive(Eq)
+pub enum Wish {
+    None
+    Hide
+    Open { path: str }
+}
+
+pub struct Palette {
+    pub apps: Vec<App> = []
+    pub scanned: bool = false
+    pub query: ui.TextField = ui.TextField {}
+    pub found: Vec<u64> = []
+    pub selected: u64 = 0
+    pub light: bool = false
+    pub wish: Wish = .None
+    offset: f32 = 0.0
+}
+
+pub fn Palette.row(p: Palette, row: u64) -> Option<view App> {
+    if row < p.found.len() { p.apps.get_view(p.found[row]) } else { .None }
+}
+
+priv fn Palette.scroll_to(mut p: Palette, offset: f32) {
+    let most = std.num.max(p.found.len().to_f32() * ROW_H - LIST_H, 0.0)
+    p.offset = std.num.clamp(offset, 0.0, most)
+}
+
+priv fn Palette.select(mut p: Palette, row: u64) {
+    p.selected = row
+    let top = row.to_f32() * ROW_H
+    p.scroll_to(std.num.clamp(p.offset, top + ROW_H - LIST_H, top))
+}
+
+priv fn Palette.search(mut p: Palette) {
+    rank(p.apps, p.query.value, mut p.found)
+    p.offset = 0.0
+    p.selected = 0
+}
+
+pub fn Palette.replace_apps(mut p: Palette, move apps: Vec<App>) {
+    let kept = match p.row(p.selected) { .Some(app) => app.path.clone(), .None => "" }
+    let offset = p.offset
+    p.apps = move apps
+    p.scanned = true
+    p.search()
+    p.scroll_to(offset)
+    for row in 0..p.found.len() {
+        if p.apps[p.found[row]].path == kept {
+            p.select(row)
+            return
+        }
+    }
+}
+
+priv fn Palette.run(mut p: Palette, row: u64) {
+    if p.row(row) is .Some(app) { p.wish = .Open(app.path.clone()) }
+}
+
+pub fn update(mut p: Palette, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Edit { change } => {
+            let before = p.query.rev
+            let _ = p.query.apply_change(change)
+            if p.query.rev != before { p.search() }
+        }
+        .Up => if p.selected > 0 { p.select(p.selected - 1) }
+        .Down => if p.selected + 1 < p.found.len() { p.select(p.selected + 1) }
+        .Clear => {
+            p.query.set("")
+            p.search()
+        }
+        .Run => p.run(p.selected)
+        .RunRow { row } => p.run(row)
+        .Point { y } => {
+            let row = ((y + p.offset) / ROW_H).to_u64()
+            if row < p.found.len() { p.selected = row }
+        }
+        .Scroll { dy } => p.scroll_to(p.offset + dy)
+        .Leave => p.wish = .Hide
+        .Reset => {
+            p.query = ui.TextField {}
+            p.search()
+            cmds.focus(ui.key("palette").child("search").child("query"))
+        }
+    }
+    cmds
+}
+
+priv struct Colors {
+    back: ui.Color
+    active: ui.Color
+    line: ui.Color
+    ink: ui.Color
+    dim: ui.Color
+}
+
+priv fn colors(light: bool) -> Colors {
+    if light {
+        Colors { back: ui.Color.from_rgb(0xffffff, 1.0), active: ui.Color.from_rgb(0xf1f1f0, 1.0), line: ui.Color.from_rgb(0xe8e8e8, 1.0), ink: ui.Color.from_rgb(0x17181a, 1.0), dim: ui.Color.from_rgb(0x6f6e68, 1.0) }
+    } else {
+        Colors { back: ui.Color.from_rgb(0x171717, 1.0), active: ui.Color.from_rgb(0x262626, 1.0), line: ui.Color.from_rgb(0x2e2e2e, 1.0), ink: ui.Color.from_rgb(0xf5f5f5, 1.0), dim: ui.Color.from_rgb(0xa3a3a3, 1.0) }
+    }
+}
+
+priv fn rule(mut v: ui.View<Msg>, key: str, c: Colors) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(c.line) }) })
+}
+
+priv fn draw_row(mut v: ui.View<Msg>, app: App, row: u64, active: bool, c: Colors) {
+    let name = v.style(ui.Style { color: .Some(c.ink), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let path = v.style(ui.Style { color: .Some(c.dim), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let back = v.style(ui.Style { bg: if active { .Some(c.active) } else { .None }, radius: 8.0, clip_children: true })
+    v.row_ix(row, ui.Box { h: .Fixed(ROW_H), gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: back }) { mut v =>
+        v.icon("icon", app.path, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .File, tint: .Native {} })
+        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+            v.text("name", app.name, name)
+            v.text("path", app.path, path)
+        }
+        v.text("kind", "App", path)
+    }
+}
+
+priv fn draw_list(p: Palette, mut v: ui.View<Msg>, c: Colors) {
+    let first = (p.offset / ROW_H).to_u64()
+    let end = std.num.min(((p.offset + LIST_H) / ROW_H).to_u64() + 1, p.found.len())
+    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW_H - p.offset, sticky: .None, count: p.found.len() }
+    v.col("results", ui.Box { h: .Fixed(LIST_H) }) { mut v =>
+        v.list("rows", ui.Box { h: .Fixed(LIST_H), style: v.style(ui.Style { clip_children: true }) }, at) { mut v =>
+            for row in first..end {
+                if p.row(row) is .Some(app) { draw_row(mut v, app, row, row == p.selected, c) }
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Wheel { dy, .. } => .Send(Msg.Scroll(dy))
+        .Move => .Send(Msg.Point(e.y))
+        .Down { .. } => .Send(Msg.RunRow(((e.y + p.offset) / ROW_H).to_u64()))
+        _ => .Pass
+    } }
+}
+
+pub fn draw(p: Palette, mut v: ui.View<Msg>) {
+    let c = colors(p.light)
+    let plain = ui.Mods {}
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Escape, plain, .Leave)
+    v.key(.Enter, plain, .Run)
+    v.key(.Down, plain, .Down)
+    v.key(.Up, plain, .Up)
+    v.key(.Char('n'), ctrl, .Down)
+    v.key(.Char('j'), ctrl, .Down)
+    v.key(.Char('p'), ctrl, .Up)
+    v.key(.Char('k'), ctrl, .Up)
+    v.key(.Char('u'), ctrl, .Clear)
+
+    let back = v.style(ui.Style { bg: .Some(c.back), radius: RADIUS, squircle: true, border_w: 1.0, border: .Some(c.line), clip_children: true })
+    let search = v.style(ui.Style { bg: .Some(c.back), color: .Some(if p.query.value.is_empty() { c.dim } else { c.ink }), font: ui.Font.sized(18.0, ui.FACE_REGULAR) })
+    let note = v.style(ui.Style { color: .Some(c.dim), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    v.col("palette", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        v.row("search", ui.Box { h: .Fixed(SEARCH_H - 1.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.text_field("query", "Search apps", p.query, ui.FieldSpec { h: .Fixed(QUERY_H), style: search }) { move change => Msg.Edit(move change) }
+        }
+        rule(mut v, "under search", c)
+        v.col("body", ui.Box { h: .Fill, pad: ui.Insets.all(LIST_GAP) }) { mut v =>
+            if p.found.len() > 0 {
+                draw_list(p, mut v, c)
+            } else if p.scanned {
+                let title = v.style(ui.Style { color: .Some(c.ink), font: ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center) })
+                v.text_box("empty", "No matches", .Fill, .Fixed(90.0), title)
+            }
+        }
+        rule(mut v, "over footer", c)
+        v.row("footer", ui.Box { h: .Fixed(FOOTER_H - 1.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            v.text("run", "↵ Open", note)
+            v.text("move", "⌃N / ⌃P Move", note)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.text("close", "esc Close", note)
+        }
+    }
+}

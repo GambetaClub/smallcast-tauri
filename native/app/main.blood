@@ -1,0 +1,40 @@
+namespace smallcast
+
+const IDLE_MS: u64 = 60_000
+
+priv fn run(home: str) needs { ui.WindowHost, NativeSys, Launcher, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let panel = Panel.create()
+    if !panel.take_shortcut() { std.sys.Stdio.eprintln("smallcast blood: another app holds Control+Option+Space") }
+    NativeSys.add_status_item()
+    let host = panel.window.host_handle()
+    let asks: std.sync.Channel<()> = std.sync.Channel.new(1)
+    let finds: std.sync.Channel<Vec<App>> = std.sync.Channel.unbounded()
+    let _ = asks.try_send(())
+    scope {
+        let scan = fork { scan_apps(asks, finds, host, home) }
+        while panel.turn(asks, finds, IDLE_MS) {}
+        asks.close()
+        std.tasks.Task.join_ok(move scan)
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move finds)
+    panel.window.close()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, NativeSys, Launcher.Workspace } {
+        let .Some(home) = std.sys.Env.var("HOME") else { return 1 }
+        let folder = std.path.join(home, "Library/Application Support/smallcast-blood")
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.with_lock(std.path.join(folder, "lock"), .ExclusiveNonBlocking) { => run(home) }?
+            0
+        } catch {
+            e => {
+                let why = if e.kind is .WouldBlock { "already running" } else { "${e.kind}" }
+                std.sys.Stdio.eprintln("smallcast blood: $folder: $why")
+                1
+            }
+        }
+    }
+}
