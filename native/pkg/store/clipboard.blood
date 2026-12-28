@@ -14,7 +14,7 @@ priv const MAX_ENTRIES: u64 = 200
 priv const MAX_TEXT_BYTES: u64 = 50_000
 
 pub fn open_clipboard(root: str) -> Clipboard needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
-    make_dir(root)?
+    create_folder(root)?
     let entries = load_clipboard(root)?
     let last_seen: Option<str> = if entries.is_empty() { .None } else { .Some(entries[0].text.clone()) }
     Clipboard { root: root.clone(), last_seen, suppress: .None, ids: std.uuid.Sequence {} }

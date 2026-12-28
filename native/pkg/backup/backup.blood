@@ -88,9 +88,7 @@ pub fn status(root: str, c: store.BackupConfig) -> Status
     let changed = {
         let held = store.lock(root)?
         defer std.sys.Fs.close_quiet(move held)
-        let args: Vec<str> = ["status", "--porcelain", "--untracked-files=normal"]
-        args.append_move(backed_up(c))
-        said(git(root, args)?, "git status")?
+        unsaved(root, c)?
     }
     // Prints "<behind>\t<ahead>", and fails before the first fetch.
     let counts = line_of(root, ["rev-list", "--left-right", "--count", "${tracking(c)}...HEAD"])? ?? "0\t0"
@@ -140,12 +138,19 @@ priv fn write_gitignore(root: str, c: store.BackupConfig) needs { std.sys.Fs } f
     if !c.include_analytics { text.push("$ANALYTICS\n") }
     let path = std.path.join(root, ".gitignore")
     if ((try std.sys.Fs.read(path)) is .Ok(old)) && old == std.bytes.of_str(text) { return }
-    replace(path, std.bytes.of_str(text))?
+    store.replace(path, std.bytes.of_str(text))?
 }
 
 // Git goes on committing changes to a file that was committed before it was ignored, so the log is left out by name.
 priv fn backed_up(c: store.BackupConfig) -> Vec<str> {
     if c.include_analytics { ["--", "."] } else { ["--", ".", ":(exclude)$ANALYTICS"] }
+}
+
+// Call with the store's lock held. What a commit would take, a line for each file.
+priv fn unsaved(root: str, c: store.BackupConfig) -> str needs { live.Programs } fails { live.Failed } {
+    let args: Vec<str> = ["status", "--porcelain", "--untracked-files=normal"]
+    args.append_move(backed_up(c))
+    said(git(root, args)?, "git status")?
 }
 
 // Call with the store's lock held. With `first`, there is a commit even if nothing changed.

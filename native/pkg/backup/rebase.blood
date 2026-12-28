@@ -31,11 +31,24 @@ priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
     }
     let after = said(git_in_merge(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
     if after != ours {
+        check_names(root)?
+        // The store waits for the lock, but a person's editor does not.
+        if !unsaved(root, c)?.is_empty() { fail live.Failed { why: "Something changed a file during the sync. Nothing was replaced; sync again." } }
         apply(root, changes(root, c, ours, after)?)?
         // Last: until HEAD moves, a run cut short is committed as our own change, and the same rebase then settles it.
         done(git(root, ["reset", "--mixed", "--quiet", after])?, "git reset")?
     }
     clear_merge(root)?
+}
+
+// Two names in the backup can be one file here: a Mac disk ignores case. Then git put one text over the other.
+priv fn check_names(root: str) needs { live.Programs } fails { live.Failed } {
+    done(git_in_merge(root, ["reset", "--hard", "--quiet"])?, "git reset")?
+    let mixed = said(git_in_merge(root, ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=no"])?, "git status")?
+    if mixed.is_empty() { return }
+    fail live.Failed {
+        why: "Two files have names that are the same to this disk (${mixed.lines()[0][3..]}). Rename one of them, here or on the other machine, and sync again.",
+    }
 }
 
 priv fn clear_merge(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -60,9 +73,10 @@ priv fn changes(root: str, c: store.BackupConfig, ours: str, after: str) -> Vec<
 }
 
 priv fn apply(root: str, all: Vec<Change>) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
-    for x in all { if !x.removed { check(root, x)? } }
+    for x in all { if !x.removed { check(root, x, all)? } }
     for x in all {
-        if !x.removed { continue }
+        // A file only renamed from `A` to `a` is still there, and `place` replaces it.
+        if !x.removed || file_at(std.path.join(merge_dir(root), x.path)).is_some() { continue }
         std.sys.Fs.remove(std.path.join(root, x.path))?
         drop_empty_folders(root, x.path)
     }
@@ -70,9 +84,9 @@ priv fn apply(root: str, all: Vec<Change>) needs { std.sys.Fs } fails { live.Fai
 }
 
 // Everything is checked before the first live file changes.
-priv fn check(root: str, x: Change) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
+priv fn check(root: str, x: Change, all: Vec<Change>) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
     let live_path = std.path.join(root, x.path)
-    if x.added && ((try std.sys.Fs.lstat(live_path)) is .Ok(st)) && !(st.kind is .Dir) {
+    if x.added && file_at(live_path) is .Some(here) && !all.any({ r => r.removed && is_file(here, std.path.join(root, r.path)) }) {
         fail live.Failed { why: "The backup has ${x.path}, and the one here was never backed up because git ignores it. Move it away first." }
     }
     if !x.path.ends_with(".json") || x.path.starts_with("themes/") { return }
@@ -83,41 +97,29 @@ priv fn check(root: str, x: Change) needs { std.sys.Fs } fails { live.Failed, st
     }
 }
 
+priv fn file_at(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) && !(st.kind is .Dir) { .Some(st) } else { .None }
+}
+
+priv fn is_file(st: std.sys.Stat, path: str) -> bool needs { std.sys.Fs } {
+    file_at(path) is .Some(other) && other.file_id() == st.file_id()
+}
+
 priv fn place(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let from = std.path.join(merge_dir(root), path)
     let to = std.path.join(root, path)
-    make_dir(std.path.parent(to) ?? root.clone())?
+    store.create_folder(std.path.parent(to) ?? root.clone())?
     match std.sys.Fs.lstat(from)?.kind {
         .Dir => {}
-        .File => replace(to, std.sys.Fs.read(from)?)?,
+        .File => store.replace(to, std.sys.Fs.read(from)?)?,
         _ => std.sys.Fs.rename(from, to)?,
     }
 }
 
-// The name must end in `.tmp`, which the backup ignores.
-priv fn replace(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let tmp = "$path.tmp"
-    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
-    {
-        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
-        defer std.sys.Fs.close(move fd)?
-        std.sys.Fs.write_all(fd, bytes)?
-        std.sys.Fs.sync(fd, .Stable)?
-    }
-    std.sys.Fs.rename(tmp, path)?
-    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
-}
-
-priv fn make_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(path)? { return }
-    make_dir(std.path.parent(path) catch { NotFound {} => { return } })?
-    std.sys.Fs.create_dir_mode(path, 0o700)?
-}
-
 priv fn drop_empty_folders(root: str, path: str) needs { std.sys.Fs } {
-    let .Ok(dir) = try std.path.parent(path) else { return }
-    let full = std.path.join(root, dir)
-    if dir.is_empty() || dir == "." || !((try std.sys.Fs.list(full)) is .Ok(left) && left.is_empty()) { return }
-    std.sys.Fs.remove_tree(full) ?? ()
+    let dir = std.path.parent(path) ?? ""
+    if dir.is_empty() || dir == "." { return }
+    // `remove` refuses a folder that holds anything.
+    std.sys.Fs.remove(std.path.join(root, dir)) catch { std.sys.IoError { .. } => { return } }
     drop_empty_folders(root, dir)
 }

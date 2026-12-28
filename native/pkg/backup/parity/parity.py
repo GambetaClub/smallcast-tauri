@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 if sys.version_info < (3, 10):
@@ -17,11 +18,21 @@ if sys.version_info < (3, 10):
 SEEDS = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 WORK = Path(tempfile.mkdtemp(prefix="parity-")).resolve()
 BLOOD, RUST = (shutil.copy(program, WORK / name) for program, name in zip(sys.argv[1:3], ["blood", "rust"]))
+MAC = sys.platform == "darwin"
+if MAC:
+    # /usr/bin/git looks the real one up on every call, and slowly when HOME is new.
+    real = subprocess.run(["xcrun", "-f", "git"], capture_output=True, text=True, check=True).stdout.strip()
+    os.environ["PATH"] = f"{Path(real).parent}:{os.environ['PATH']}"
 GIT = shutil.which("git")
+JOBS = 8
 ME = "[user]\nname = smallcast\nemail = smallcast@local\n"
 
 
 class Mismatch(Exception):
+    pass
+
+
+class Hung(Mismatch):
     pass
 
 
@@ -30,11 +41,62 @@ def check(ok, what):
         raise Mismatch(what)
 
 
+def session(pid):
+    try:
+        return os.getsid(pid)
+    except OSError:
+        return None
+
+
+def end(child, what, seconds=100):
+    try:
+        return child.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        # By session: the Blood version starts each git in its own process group. The child is not reaped yet, so its number is still its own.
+        while left := [p for p in map(int, subprocess.check_output(["ps", "-axo", "pid="]).split()) if p != child.pid and session(p) == child.pid]:
+            for pid in left:
+                kill(pid)
+            time.sleep(0.01)
+        child.kill()
+        child.communicate()
+        raise Hung(f"{what} still ran after {seconds}s")
+
+
+def kill(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def running(base):
+    # Every program here has a path under `base` in its arguments or its environment.
+    listed = subprocess.check_output(["ps", "-axEww" if MAC else "axeww", "-o", "pid=,command="]).decode(errors="replace")
+    return [line for line in listed.splitlines() if f"{base}/" in line]
+
+
+def guarded(name, base, work):
+    try:
+        work()
+        why = None
+    except (Mismatch, OSError, LookupError, ValueError, subprocess.SubprocessError) as e:
+        why = f"{name}: {type(e).__name__} {e}"
+    # What a killed app had started may need a moment to end by itself.
+    for _ in range(50):
+        if not (left := running(base)):
+            return why
+        time.sleep(0.1)
+    for line in left:
+        kill(int(line.split()[0]))
+    return f"{why or name}\n  left running: {[line[:200] for line in left]}"
+
+
 def git(*args, env=None, strict=True):
     env = env or {"HOME": str(WORK), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
-    done = subprocess.run([GIT, *args], env=env, capture_output=True)
-    check(done.returncode == 0 or not strict, f"git {args}: {done.stderr.decode()}")
-    return done.stdout.decode()
+    child = subprocess.Popen([GIT, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    out, err = end(child, f"git {args}")
+    check(child.returncode == 0 or not strict, f"git {args}: {err.decode()}")
+    return out.decode()
 
 
 class Machine:
@@ -51,7 +113,7 @@ class Machine:
             "enabled": True, "remote": str(world.remote), "branch": "main", "include_analytics": False, "last_synced_ms": None,
             "last_error": None, "auto_interval_min": 10,
         }
-        if sys.platform == "darwin":
+        if MAC:
             (self.home / "Library").mkdir()
             (self.home / "Library/Application Support").symlink_to(self.home)
 
@@ -72,8 +134,8 @@ class Machine:
             text=True, start_new_session=True,
         )
 
-    def finish(self, child, op):
-        out, err = child.communicate(timeout=100)
+    def finish(self, child, op, seconds=100):
+        out, err = end(child, f"{Path(self.world.program).name} {self.name} {op}", seconds)
         check(child.returncode == 0, f"{Path(self.world.program).name} {self.name} {op} exited {child.returncode}: {err}")
         return json.loads(out)
 
@@ -155,6 +217,22 @@ class World:
 
     def show(self, name, branch="main"):
         return git("--git-dir", self.remote, "show", f"{branch}:{name}")
+
+    def plant(self, **files):
+        # Straight into the remote: some names cannot be next to each other on this disk.
+        env = {
+            "HOME": str(self.base), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_DIR": str(self.remote), "GIT_INDEX_FILE": str(self.base / "index"),
+            "GIT_WORK_TREE": str(self.base), "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.precomposeunicode", "GIT_CONFIG_VALUE_0": "false",
+            "GIT_CONFIG_KEY_1": "core.ignorecase", "GIT_CONFIG_VALUE_1": "false",
+        }
+        (self.base / ".gitconfig").write_text(ME)
+        git("read-tree", "main", env=env)
+        for name, text in files.items():
+            (self.base / "text").write_text(text)
+            blob = git("hash-object", "-w", "--no-filters", self.base / "text", env=env).strip()
+            git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", env=env)
+        commit = git("commit-tree", "-p", "main", "-m", "planted", git("write-tree", env=env).strip(), env=env).strip()
+        git("update-ref", "refs/heads/main", commit, env=env)
 
     def history(self):
         log = git("--git-dir", self.remote, "log", "--all", "--topo-order", "--format=%an %ae %cn %ce %T %D %s")
@@ -290,29 +368,30 @@ def step(r, a, b):
 
 
 def sequence(seed):
-    r = random.Random(seed)
     base = WORK / f"seed-{seed}"
-    try:
-        worlds = [World(base / side, program) for side, program in (("rust", RUST), ("blood", BLOOD))]
-        a = Pair(*(w.first() for w in worlds))
-        if r.random() < 0.3:
-            a.do(r.choice(["status", "sync", "pull", "force", "due"]))
-        analytics = r.random() < 0.4
-        for m in a.both:
-            m.config["include_analytics"] = analytics
-        a.do("init")
-        b = Pair(*(w.machine("b", joined=True) for w in worlds))
-        for m in b.both:
-            m.config["include_analytics"] = analytics
-        for _ in range(r.randint(3, 6)):
-            step(r, a, b)
-        for pair in a, b:
-            pair.both[1].sound()
-            pair.both[1].tidy()
-    except Mismatch as e:
-        return f"seed {seed}: {e}"
-    shutil.rmtree(base)
-    return None
+    why = guarded(f"seed {seed}", base, lambda: play(random.Random(seed), base))
+    if not why:
+        shutil.rmtree(base)
+    return why
+
+
+def play(r, base):
+    worlds = [World(base / side, program) for side, program in (("rust", RUST), ("blood", BLOOD))]
+    a = Pair(*(w.first() for w in worlds))
+    if r.random() < 0.3:
+        a.do(r.choice(["status", "sync", "pull", "force", "due"]))
+    analytics = r.random() < 0.4
+    for m in a.both:
+        m.config["include_analytics"] = analytics
+    a.do("init")
+    b = Pair(*(w.machine("b", joined=True) for w in worlds))
+    for m in b.both:
+        m.config["include_analytics"] = analytics
+    for _ in range(r.randint(3, 6)):
+        step(r, a, b)
+    for pair in a, b:
+        pair.both[1].sound()
+        pair.both[1].tidy()
 
 
 def worlds(base):
@@ -523,7 +602,7 @@ def users_git_settings(base):
         "signing": f"{signing}[commit]\ngpgSign = true\n", "hooks": f"[core]\nhooksPath = {hooks}\n",
         "template": f"[init]\ntemplateDir = {template.parent}\n", "sha256": "[init]\ndefaultObjectFormat = sha256\n",
         "crlf": f"[core]\nautocrlf = true\nattributesFile = {base}/attributes\n", "untracked": "[status]\nshowUntrackedFiles = no\n",
-        "others": "[pull]\nrebase = false\nff = only\n[push]\ndefault = nothing\n[fetch]\nprune = false\n[rebase]\nautoStash = true\n[merge]\nff = false\n[core]\nfsmonitor = true\n",
+        "others": "[pull]\nrebase = false\nff = only\n[push]\ndefault = nothing\n[fetch]\nprune = false\n[rebase]\nautoStash = true\n[merge]\nff = false\n",
     }
     refused = []
     for name, settings in cases.items():
@@ -654,7 +733,7 @@ def killed_run(m, folder, op, at, when):
     count.write_text("0")
     how = {"PATH": f"{folder}:{os.environ['PATH']}", "SHIM_COUNT": str(count), "SHIM_AT": str(at), "SHIM_WHEN": when, "SHIM_GIT": GIT}
     child = m.start(op, env=how)
-    child.communicate(timeout=60)
+    end(child, op)
     return child.returncode == -signal.SIGKILL
 
 
@@ -674,7 +753,7 @@ def killed_in_conflict(base):
     b.ok("sync")
     a.write("config.json", {"a": 1})
     child = a.start("sync", env={"PATH": f"{folder}:{os.environ['PATH']}", "SHIM_GIT": GIT})
-    child.communicate()
+    end(child, "sync")
     check(child.returncode == -signal.SIGKILL and "<<<<<<<" in a.read("config.json"), "the Rust version no longer leaves conflict markers")
     a.write("themes/after.json", {})
     a.fails("sync")
@@ -697,89 +776,95 @@ def killed_in_conflict(base):
     check(a.files() == before, "a conflict changed files")
 
 
-def killed_anywhere(base):
+def killed_anywhere(when, first, base):
     folder = shim(base)
-
-    def one(job):
-        when, first = job
-        for at in range(first, 100, 4):
-            w = World(base / f"{when}-{at}", BLOOD)
-            a = w.first()
-            a.write("themes/gone.json", {})
-            a.ok("init")
-            b = w.machine("b", joined=True)
-            shutil.rmtree(b.root / "themes")
-            b.write("config.json", b.load("config.json") | {"a": 100})
-            b.write("workspaces/w/snippets.json", items("b"))
-            b.write("themes/old.json", {})
-            b.ok("sync")
-            a.write(SNIPPETS, items("one", "two", "three", "mine"))
-            if not killed_run(a, folder, "sync", at, when):
-                return at
-            a.sound()
-            check("text of mine" in a.read(SNIPPETS), f"killed {when} git {at}: a snippet is gone")
-            a.write("themes/after.json", {})
-            a_minute_later(a)
-            a.ok("sync")
-            a.tidy()
-            check(a.load("config.json")["a"] == 100 and a.load("workspaces/w/snippets.json") == items("b"), f"killed {when} git {at}: b's changes are gone")
-            check({n: d.decode() for n, d in a.files().items()} == {n: w.show(n) for n in w.names()}, f"killed {when} git {at}: not all backed up")
-            themes = {name for name in w.names() if name.startswith("themes/")}
-            check(themes == {"themes/after.json", "themes/old.json"}, f"killed {when} git {at}: {themes}")
-            check(a.ok("status")["dirty_count"] == 0, "not clean")
-            shutil.rmtree(w.base)
-
-    with ThreadPoolExecutor(4) as pool:
-        reached = max(pool.map(one, [(when, first) for when in ("before", "after") for first in range(1, 5)]))
-    check(reached > 12, f"only {reached} places to stop at")
-
-
-def killed_while_placing(base):
-    r = random.Random(1)
-    a, b = World(base / "w", BLOOD).two()
-    cut = 0
-    for n in range(24):
-        for i in range(60):
-            b.write(f"workspaces/w{i}/snippets.json", items(f"{n}", *"abcdefgh") * 20)
+    for at in range(first, 100, 4):
+        w = World(base / f"{when}-{at}", BLOOD)
+        a = w.first()
+        a.write("themes/gone.json", {})
+        a.ok("init")
+        b = w.machine("b", joined=True)
+        shutil.rmtree(b.root / "themes")
+        b.write("config.json", b.load("config.json") | {"a": 100})
+        b.write("workspaces/w/snippets.json", items("b"))
+        b.write("themes/old.json", {})
         b.ok("sync")
-        a.write("themes/mine.json", {"n": n})
-        child = a.start("sync")
-        first = a.root / "workspaces/w0/snippets.json"
-        before = first.stat().st_ino if first.exists() else None
-        while child.poll() is None and (first.stat().st_ino if first.exists() else None) == before:
-            time.sleep(0.0005)
-        time.sleep(r.random() * 0.03)
-        child.kill()
-        child.communicate()
+        a.write(SNIPPETS, items("one", "two", "three", "mine"))
+        if not killed_run(a, folder, "sync", at, when):
+            break
         a.sound()
-        new = sum((a.root / f"workspaces/w{i}/snippets.json").exists() and a.load(f"workspaces/w{i}/snippets.json")[0]["id"] == f"{n}" for i in range(60))
-        cut += 0 < new < 60
+        check("text of mine" in a.read(SNIPPETS), f"killed {when} git {at}: a snippet is gone")
+        a.write("themes/after.json", {})
         a_minute_later(a)
         a.ok("sync")
         a.tidy()
-        check(all(a.load(f"workspaces/w{i}/snippets.json")[0]["id"] == f"{n}" for i in range(60)) and a.load("themes/mine.json") == {"n": n}, "lost")
+        check(a.load("config.json")["a"] == 100 and a.load("workspaces/w/snippets.json") == items("b"), f"killed {when} git {at}: b's changes are gone")
+        check({n: d.decode() for n, d in a.files().items()} == {n: w.show(n) for n in w.names()}, f"killed {when} git {at}: not all backed up")
+        themes = {name for name in w.names() if name.startswith("themes/")}
+        check(themes == {"themes/after.json", "themes/old.json"}, f"killed {when} git {at}: {themes}")
+        check(a.ok("status")["dirty_count"] == 0, "not clean")
+        shutil.rmtree(w.base)
+    check(at > 12, f"only {at} places to stop at")
+
+
+def killed_while_placing(seed, base):
+    r = random.Random(seed)
+    a, b = World(base / "w", BLOOD).two()
+    first = a.root / "workspaces/w0/snippets.json"
+
+    def push(n):
+        for i in range(60):
+            b.write(f"workspaces/w{i}/snippets.json", items(f"{n}", *"abcdefgh") * 20)
+        b.ok("sync")
+
+    def placed(n):
+        return sum(a.load(f"workspaces/w{i}/snippets.json")[0]["id"] == f"{n}" for i in range(60))
+
+    def is_new(before):
+        # Looked at without a pause: at no moment may the file be missing or empty.
+        now = first.stat()
+        check(now.st_size, "an empty file")
+        return now.st_ino != before
+
+    push(0)
+    a.ok("sync")
+    cut = 0
+    for n in range(1, 7):
+        push(n)
+        a.write("themes/mine.json", {"n": n})
+        before = first.stat().st_ino
+        child = a.start("sync")
+        wait_until(lambda: is_new(before) or child.poll() is not None, "file was placed", 0)
+        time.sleep(r.random() * 0.03)
+        child.kill()
+        end(child, "sync")
+        a.sound()
+        cut += 0 < placed(n) < 60
+        a_minute_later(a)
+        a.ok("sync")
+        a.tidy()
+        check(placed(n) == 60 and a.load("themes/mine.json") == {"n": n}, "lost")
         b.ok("sync")
         check(a.files() == b.files(), "the machines differ")
-    check(cut >= 5, f"only {cut} runs were killed between two files")
+    check(cut, "no run was killed between two files")
 
 
-def killed_setup(base):
+def killed_setup(when, base):
     theirs = World(base / "rust", RUST).first()
     theirs.repo.mkdir()
     theirs.fails("init", "not a git repository")
     folder = shim(base)
-    for when in "before", "after":
-        for at in range(1, 100):
-            w = World(base / f"{when}-{at}", BLOOD)
-            a = w.first()
-            if not killed_run(a, folder, "init", at, when):
-                break
-            a_minute_later(a)
-            if failed(a.run("init")):
-                check(w.names(), f"killed {when} git {at}: setup is stuck")
-            a.ok("sync")
-            check(set(w.names()) == set(a.files()), f"killed {when} git {at}: {w.names()}")
-        check(at > 8, f"only {at} places to stop at")
+    for at in range(1, 100):
+        w = World(base / f"{when}-{at}", BLOOD)
+        a = w.first()
+        if not killed_run(a, folder, "init", at, when):
+            break
+        a_minute_later(a)
+        if failed(a.run("init")):
+            check(w.names(), f"killed {when} git {at}: setup is stuck")
+        a.ok("sync")
+        check(set(w.names()) == set(a.files()), f"killed {when} git {at}: {w.names()}")
+    check(at > 8, f"only {at} places to stop at")
     w = World(base / "half", BLOOD)
     a = w.first()
     a.repo.mkdir()
@@ -819,18 +904,18 @@ def slow_remote(m, seconds):
     m.git("config", "remote.origin.uploadpack", f"{script} git-upload-pack")
 
 
-def wait_for(path):
-    end = time.monotonic() + 20
-    while not path.exists():
-        check(time.monotonic() < end, f"no {path.name}")
-        time.sleep(0.01)
+def wait_until(ready, what, pause=0.01):
+    last = time.monotonic() + 100
+    while not ready():
+        check(time.monotonic() < last, f"no {what}")
+        time.sleep(pause)
 
 
 def saves_during_slow_network(base):
     a, _ = World(base / "w", BLOOD).two()
     slow_remote(a, 3)
     child = a.start("sync")
-    wait_for(a.world.base / "slow-started")
+    wait_until((a.world.base / "slow-started").exists, "fetch started")
     started = time.monotonic()
     a.ok("churn", count=1)
     took = time.monotonic() - started
@@ -867,7 +952,9 @@ def saves_during_syncs(base):
     b.ok("sync")
     saving = a.start("churn", count=ROUNDS)
     n = met = 0
+    last = time.monotonic() + 300
     while saving.poll() is None:
+        check(time.monotonic() < last, "the saves do not end")
         n += 1
         a.sound()
         snippets = b.load(SNIPPETS)
@@ -908,30 +995,124 @@ def what_is_pushed(base):
             check(set(w.names()) == want, f"{w.program}: {set(w.names()) ^ want}")
 
 
-SPECIAL = [
-    advice_after_full_remote, overwritten_remote, overwritten_then_put_back, force_push_with_changes, force_push_is_leased, pull_with_changes,
-    lookalike_files, analytics_turned_off, private_log_kept, no_identity, branch_changed, branch_names, branch_vanished, remote_vanished, remote_runs_program,
-    users_git_settings, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, killed_in_conflict,
-    killed_anywhere, killed_while_placing, killed_setup, leftover_locks, clock_was_wrong, saves_during_slow_network, hanging_network,
-    saves_during_syncs, what_is_pushed,
+def file_watcher(base):
+    # Git's watcher never answers for a repository that is inside the folder and not called `.git`, and git waits for it without a limit.
+    for w in worlds(base):
+        a = w.first(f"{ME}[core]\nfsmonitor = true\n")
+        trace = w.base / "trace"
+        trace.mkdir()
+        how = {"env": {"GIT_TRACE2_EVENT": str(trace)}}
+        if w.program == RUST:
+            try:
+                a.finish(a.start("init", **how), "init", 5)
+                raise Mismatch("the Rust version no longer hangs")
+            except Hung:
+                pass
+        else:
+            a.ok("init", **how)
+            b = w.machine("b", joined=True)
+            for op in "sync", "pull", "force":
+                b.write("themes/b.json", {"before": op})
+                b.ok("sync")
+                a.write("themes/a.json", {"before": op})
+                a.ok("status", **how)
+                a.ok("sync", **how) if op == "force" else None
+                a.ok(op, **how)
+            b.write("config.json", {"b": 1})
+            b.ok("sync")
+            a.write("config.json", {"a": 1})
+            a.fails("sync", "Pull/rebase failed", **how)
+        calls = [f.read_text() for f in trace.iterdir()]
+        check(any("fsmonitor--daemon" in c for c in calls) == (w.program == RUST), f"{w.program}: {len(calls)} git calls")
+        check(len(calls) > 50 or w.program == RUST, f"only {len(calls)} git calls seen")
+
+
+def names_one_to_the_disk(base):
+    for w in worlds(base):
+        a, b = w.two()
+        b.write("themes/dark.json", {"b": 1})
+        b.ok("sync")
+        a.write("themes/Dark.json", {"a": 1})
+        before = a.files()
+        a.ok("sync") if w.program == RUST else a.fails("sync", "names that are the same to this disk (themes/")
+        check(a.files() == before, "a file was replaced")
+        (a.root / "themes/Dark.json").rename(a.root / "themes/mine.json")
+        a.ok("sync")
+        check(("themes/dark.json" in w.names()) == (w.program == BLOOD), f"{w.program}: {w.names()}")
+        if w.program == RUST:
+            continue
+        check(a.load("themes/dark.json") == {"b": 1} and a.load("themes/mine.json") == {"a": 1}, "the wrong text")
+
+        # Renamed in two steps, so that git sees it.
+        b.ok("sync")
+        (b.root / "themes/dark.json").unlink()
+        b.ok("sync")
+        b.write("themes/DARK.json", {"b": 2})
+        b.ok("sync")
+        a.ok("sync")
+        check(a.load("themes/dark.json") == {"b": 2} and a.ok("status")["dirty_count"] == 0, "a renamed file did not arrive")
+
+        w.plant(**{"themes/\u00e9.json": '"one"', "themes/e\u0301.json": '"two"'})
+        before = a.files()
+        a.fails("sync", "names that are the same to this disk (themes/")
+        check(a.files() == before, "a refused sync changed files")
+
+
+def edited_during_sync(base):
+    a, b = worlds(base)[1].two()
+    b.write("themes/x.json", {})
+    b.ok("sync")
+    a.ok("sync")
+    b.write("themes/x.json", {"b": 1})
+    b.ok("sync")
+    folder = shim(base)
+    (folder / "git").write_text(f'#!/bin/sh\ncase "$*" in *"worktree add"*) echo typed > "{a.root}/themes/x.json" ;; esac\nexec "{GIT}" "$@"\n')
+    a.fails("sync", "changed a file during the sync", env={"PATH": f"{folder}:{os.environ['PATH']}"})
+    check(a.read("themes/x.json") == "typed\n", "an edit was lost")
+    a.fails("sync", "Pull/rebase failed")
+    check(a.read("themes/x.json") == "typed\n", "an edit was lost")
+
+
+def file_becomes_folder(base):
+    for w in worlds(base):
+        a, b = w.two()
+        b.write("x", "file")
+        b.write("y/file", "in y")
+        b.ok("sync")
+        a.ok("sync")
+        (b.root / "x").unlink()
+        shutil.rmtree(b.root / "y")
+        b.write("x/file", "in x")
+        b.write("y", "file")
+        b.ok("sync")
+        a.ok("sync")
+        check(a.files() == b.files() and a.read("x/file") == "in x", f"{w.program}: {a.files()}")
+
+
+CASES = [
+    hanging_network, saves_during_syncs, users_git_settings, killed_in_conflict, advice_after_full_remote, overwritten_remote, overwritten_then_put_back,
+    force_push_with_changes, force_push_is_leased, pull_with_changes, lookalike_files, analytics_turned_off, private_log_kept, no_identity, branch_changed,
+    branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
+    clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder,
 ]
+if MAC:
+    CASES += [file_watcher, names_one_to_the_disk]
+SPECIAL = {f"killed_while_placing-{seed}": partial(killed_while_placing, seed) for seed in range(4)}
+SPECIAL |= {f"killed_anywhere-{when}-{first}": partial(killed_anywhere, when, first) for when in ("before", "after") for first in range(1, 5)}
+SPECIAL |= {f"killed_setup-{when}": partial(killed_setup, when) for when in ("before", "after")}
+SPECIAL |= {case.__name__: case for case in CASES}
 
 
-def special(case):
-    base = WORK / case.__name__
+def special(name):
+    base = WORK / name
     base.mkdir()
-    try:
-        case(base)
-    except (Mismatch, OSError, LookupError, ValueError) as e:
-        return f"{case.__name__}: {type(e).__name__} {e}"
-    return None
+    return guarded(name, base, lambda: SPECIAL[name](base))
 
 
-with ThreadPoolExecutor(1) as alone, ThreadPoolExecutor(os.cpu_count()) as pool:
-    waiting = alone.submit(special, hanging_network)
-    wrong = [f for f in pool.map(sequence, range(SEEDS)) if f]
-    print(f"sequences: {SEEDS}, results, data folders and remote history compared after every step; mismatches: {len(wrong)}", flush=True)
-    failures = [f for f in pool.map(special, [c for c in SPECIAL if c != hanging_network]) if f] + [f for f in [waiting.result()] if f]
+with ThreadPoolExecutor(JOBS) as pool:
+    failures, wrong = pool.map(special, SPECIAL), pool.map(sequence, range(SEEDS))
+    failures, wrong = [f for f in failures if f], [f for f in wrong if f]
+print(f"sequences: {SEEDS}, results, data folders and remote history compared after every step; mismatches: {len(wrong)}")
 print(f"special cases: {len(SPECIAL)}, failed: {len(failures)}")
 for f in (failures + wrong)[:10]:
     print(f[:3000])
