@@ -96,7 +96,7 @@ priv fn run(cmd: std.sys.Command, limit: Limit) -> Ran needs { Programs } fails 
     let err_open = true
     let exited = false
     let nap = FIRST_NAP
-    while !exited && got.fits() && left(limit) > 0 {
+    while !exited && got.fits() && left(limit) > 0 && !std.tasks.scope_cancelled() {
         // A read of one pipe also buffers the other, so a short wait is what bounds the memory.
         let wait = std.num.min(left(limit), READ_SLICE)
         if out_open { out_open = is_open(try child.read_stdout_within(mut got.out, wait)) }
