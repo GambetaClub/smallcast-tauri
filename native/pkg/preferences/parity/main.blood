@@ -10,7 +10,16 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.I
     }
 }
 
-priv struct Session { p: preferences.Preferences, asked: Vec<(str, preferences.Request)> }
+priv struct Session {
+    p: preferences.Preferences,
+    scene: ui.Scene<preferences.Input> = ui.Scene.open<preferences.Input>(256, look.WIDTH, TALL),
+    window: ui.Window = ui.Window.headless(.Dark),
+    asked: Vec<(str, preferences.Request)> = [],
+    calls: Vec<std.json.Value> = [],
+}
+
+// Tall enough to show the whole screen without scrolling.
+priv const TALL: f32 = 9000.0
 
 priv fn scores(model: std.json.Value) -> std.json.Value needs { rank.Libm } fails { std.NotFound } {
     let o = std.json.object()
@@ -23,53 +32,79 @@ priv fn scores(model: std.json.Value) -> std.json.Value needs { rank.Libm } fail
 }
 
 priv fn replay(steps: std.json.Value) -> std.json.Value needs { rank.Libm } fails { std.NotFound } {
-    let s = Session { p: preferences.Preferences.new(config(steps.at(0)?.get("config")?)?), asked: [] }
+    let s = Session { p: preferences.Preferences.new(config(steps.at(0)?.get("config")?)?) }
+    s.p.light = steps.len() % 2 == 1
+    s.scene.prefer(.Instant)
     let out: Vec<std.json.Value> = []
     for i in 0..steps.len() {
         let step = steps.at(i)?
-        let now = count(step, "now")?
-        let calls: Vec<std.json.Value> = []
-        let input = s.input(step, now) catch {
-            NotFound {} => {
-                out.push(object([("calls", list([list([text("the screen has nothing for this step")])])), ("screen", .Null)]))
-                break
-            }
-        }
-        for r in s.p.update(move input) {
-            let (name, call) = described(r)
-            calls.push(call)
-            s.asked.push((name, r.clone()))
-        }
-        let screen: Vec<std.json.Value> = [list([text("text"), text(preferences.TITLE), text("")]), list([text("text"), text(preferences.CLOSE_HINT), text("")])]
-        for section in s.p.sections(now) { show(section, mut screen) }
-        out.push(object([("calls", list(calls)), ("screen", list(screen))]))
+        s.p.now_ms = count(step, "now")?
+        s.scene.invalidate()
+        s.draw()
+        let done = s.take(step) ?? false
+        s.draw()
+        if !done { s.calls.push(list([text("nothing on the screen does this")])) }
+        out.push(object([("calls", list(std.mem.replace(mut s.calls, []))), ("screen", if done { list(s.seen()) } else { .Null })]))
+        if !done { break }
     }
     list(out)
 }
 
-priv fn Session.input(s: Session, step: std.json.Value, now: u64) -> preferences.Input needs { rank.Libm } fails { std.NotFound } {
-    let what = said(step, "do")?
-    if what == "open" { return .Open(config(step.get("config")?)?) }
-    if what == "close" { return .Close }
-    if what == "answer" { return s.answer(step)? }
-    let label = said(step, "label")?
-    let row = if step.get_view("row") is .Some(r) { r.as_str() ?? "" } else { "" }
-    for section in s.p.sections(now) {
-        for r in section.rows {
-            if !row.is_empty() && r.title != row { continue }
-            for c in r.controls {
-                match c {
-                    .Switch { label: l, press, .. } => if what == "press" && l == label { return press.clone() },
-                    .Button { label: l, press, .. } => if what == "press" && l == label { return press.clone() },
-                    .Field { label: l, field, .. } => if l == label {
-                        if what == "type" { return .Typed { field, text: said(step, "text")? } }
-                        if what == "leave" { return .Left(field) }
-                    },
-                }
-            }
-        }
+priv fn Session.draw(mut s: Session) { let _ = s.scene.step_with(s.p, mut s.window, ui.OutlineText {}, preferences.draw) }
+
+priv fn Session.input(mut s: Session, event: ui.Input) {
+    s.scene.input_with(mut s.p, event, preferences.draw, on)
+    s.note()
+}
+
+priv fn Session.send(mut s: Session, move msg: preferences.Input) {
+    ui.dispatch_with(mut s.scene, mut s.p, move msg, preferences.draw, on)
+    s.note()
+}
+
+priv fn on(mut p: preferences.Preferences, move msg: preferences.Input, move cmds: ui.Cmds<preferences.Input>) -> ui.Cmds<preferences.Input> {
+    p.update(move msg)
+    cmds
+}
+
+priv fn Session.note(mut s: Session) {
+    for r in std.mem.take(mut s.p.requests) {
+        let (name, call) = described(r)
+        s.calls.push(call)
+        s.asked.push((name, r.clone()))
     }
-    fail std.NotFound {}
+    s.draw()
+}
+
+priv fn Session.take(mut s: Session, step: std.json.Value) -> bool needs { rank.Libm } fails { std.NotFound } {
+    let what = said(step, "do")?
+    if what == "open" { s.send(.Open(config(step.get("config")?)?)) }
+    if what == "close" { s.input(.Key { key: .Escape }) }
+    if what == "answer" { s.send(s.answer(step)?) }
+    if what == "enter" { s.input(.Key { key: .Enter }) }
+    if what == "leave" { return s.click(.Label, "Preferences", "") }
+    if what == "press" { return s.click(.Control, said(step, "label")?, said(step, "row")?) }
+    if what == "type" {
+        if !s.click(.Field, said(step, "label")?, "") { return false }
+        s.input(.Key { key: .Char('a'), mods: ui.Mods { cmd: true } })
+        let typed = said(step, "text")?
+        if typed.is_empty() { s.input(.Key { key: .Backspace }) } else { s.input(.Commit { text: typed }) }
+    }
+    true
+}
+
+/// Presses what is called `label`, or the first such thing after the text `row`.
+priv fn Session.click(mut s: Session, kind: NodeKind, label: str, row: str) -> bool {
+    let past = row.is_empty()
+    for node in s.nodes() {
+        if past && node.kind == kind && node.name == label && s.scene.rect_of(node.id) is .Some(r) {
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            for event in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { s.input(event) }
+            return true
+        }
+        if node.name == row { past = true }
+    }
+    false
 }
 
 priv fn Session.answer(s: Session, step: std.json.Value) -> preferences.Input needs { rank.Libm } fails { std.NotFound } {
@@ -146,29 +181,57 @@ priv fn described(r: preferences.Request) -> (str, std.json.Value) {
     (name.clone(), list([text(name), args]))
 }
 
-priv fn show(section: preferences.Section, mut out: Vec<std.json.Value>) {
-    if !section.title.is_empty() { out.push(list([text("section"), text(section.title)])) }
-    for r in section.rows {
-        words(r.title, "", mut out)
-        words(r.help, match r.tone { .Dim => "", .Warning => "badge-clipboard", .Good => "accent" }, mut out)
-        words(r.trouble, "danger", mut out)
-        for l in r.lines { out.push(list([text("line"), text(l.name), text(l.value)])) }
-        words(r.note, "", mut out)
-        for c in r.controls {
-            out.push(match c {
-                .Switch { label, on, .. } => list([text("switch"), text(label), flag(on)]),
-                .Field { label, text: value, placeholder, .. } => list([text("field"), text(label), text(value), text(placeholder)]),
-                .Button { label, look, enabled, hint, .. } => list([
-                    text("button"), text(label), text(match look { .Plain => "", .Primary => "primary", .Danger => "danger" }), flag(enabled), text(hint),
-                ]),
-            })
+@derive(Copy, Eq)
+priv enum NodeKind { Label, Field, Control }
+
+priv struct Node { id: ui.Id, kind: NodeKind, name: str, shown: std.json.Value }
+
+/// What was drawn, in order, read back from the frame.
+priv fn Session.nodes(s: Session) -> Vec<Node> {
+    let tree = s.scene.slab.v.decl
+    let c = look.colors(s.p.light)
+    let out: Vec<Node> = []
+    for i in 0..tree.len() {
+        let name = part(tree.bytes, tree.text_at[i], tree.text_len[i])
+        if name.is_empty() { continue }
+        let marks = [m for m in tree.marks if m.node == i.to_u32()]
+        let flags: u8 = 0
+        let hint = ""
+        let is_switch = false
+        let field: Option<(str, str)> = .None
+        for m in marks {
+            flags = flags | m.flags
+            if m.is_switch { is_switch = true }
+            if m.field_label is .Some((at, len)) {
+                field = .Some((part(tree.bytes, at, len), part(tree.bytes, m.value_at, m.value_len)))
+            } else { hint = part(tree.bytes, m.value_at, m.value_len) }
         }
+        let ink = tree.styles[tree.style[i].to_u64()].color
+        let color = if ink == .Some(c.danger) { "danger" } else if ink == .Some(c.accent) { "accent" } else if ink == .Some(c.warn) { "warning" } else if ink == .Some(c.back) { "primary" } else { "" }
+        let disabled = flags & ui.DISABLED != 0
+        let (kind, shown): (NodeKind, std.json.Value) = if field is .Some((label, value)) {
+            name = label.clone()
+            (.Field, list([text("field"), text(label), text(value)]))
+        } else if is_switch { (.Control, list([text("switch"), text(name), flag(flags & ui.CHECKED != 0)])) }
+        else if disabled || tree.kind[i] is .Button { (.Control, list([text("button"), text(name), text(color), flag(!disabled), text(hint)])) }
+        else { (.Label, list([text("text"), text(name), text(color)])) }
+        out.push(Node { id: tree.id[i], kind, name, shown })
     }
+    out
 }
 
-priv fn words(s: str, color: str, mut out: Vec<std.json.Value>) {
-    if s.is_empty() { return }
-    for line in s.split("\n") { out.push(list([text("text"), text(line), text(color)])) }
+priv fn Session.seen(s: Session) -> Vec<std.json.Value> {
+    let out = [n.shown.clone() for n in s.nodes()]
+    let tree = s.scene.slab.v.decl
+    for i in 0..tree.len() {
+        let r = s.scene.slab.shown.presented[i]
+        if r.x < 0.0 || r.x + r.w > look.WIDTH + 0.01 || r.y + r.h > TALL { out.push(list([text("outside the window"), text("${tree.id[i].bits}")])) }
+    }
+    out
+}
+
+priv fn part(bytes: [u8], at: u32, len: u32) -> str {
+    std.text.from_utf8_slice(bytes[at.to_u64()..at.to_u64() + len.to_u64()]) ?? "not UTF-8"
 }
 
 priv fn config(v: std.json.Value) -> store.Config fails { std.NotFound } {

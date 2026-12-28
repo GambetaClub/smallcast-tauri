@@ -1,56 +1,51 @@
 namespace preferences
 
-pub struct Section { pub title: str, pub rows: Vec<Row> }
+priv struct Section { pub title: str, pub rows: Vec<Row> }
 
-pub struct Row {
-    pub title: str = "",
-    pub help: str = "",
-    pub tone: Tone = Tone.Dim,
-    pub trouble: str = "",
-    pub lines: Vec<Line> = [],
-    pub note: str = "",
-    pub controls: Vec<Control> = [],
+priv struct Row {
+    title: str = "",
+    help: str = "",
+    tone: Tone = Tone.Dim,
+    trouble: str = "",
+    lines: Vec<Line> = [],
+    note: str = "",
+    controls: Vec<Control> = [],
 }
 
 @derive(Copy, Eq)
-pub enum Tone { Dim, Warning, Good }
+priv enum Tone { Dim, Warning, Good }
 
-pub struct Line { pub name: str, pub value: str }
+priv struct Line { pub name: str, pub value: str }
 
-pub enum Control {
-    Switch { label: str, on: bool, press: Input },
-    Field { label: str, text: str, placeholder: str, field: Field },
-    Button { label: str, look: ButtonLook, enabled: bool, hint: str = "", press: Input },
+priv enum Control {
+    Switch { on: bool, press: Input },
+    Field { label: str, placeholder: str = "", field: Field },
+    Button { label: str, kind: look.ButtonKind, enabled: bool, hint: str = "", press: Input },
 }
 
-@derive(Copy, Eq)
-pub enum ButtonLook { Plain, Primary, Danger }
-
-pub const TITLE: str = "Preferences"
-pub const CLOSE_HINT: str = "esc to close"
+priv const TITLE: str = "Preferences"
 
 priv const STORE: str = "~/Library/Application Support/smallcast/"
 priv const REMOTE_EXAMPLE: str = "git@github.com:you/smallcast-backup.git"
 priv const FORCE_PUSH: str = "Force-push will OVERWRITE the remote with your local store. Other machines pushing to the same remote may lose data. Continue?"
 priv const FEATURES: [str; 7] = ["bias", "frequency", "recency", "time_of_day", "day_of_week", "same_session", "kind_prior"]
 
-pub fn Preferences.sections(p: Preferences, now_ms: u64) -> Vec<Section> {
+priv fn sections(p: Preferences) -> Vec<Section> {
     let s = shown(p)
     [
-        general(s), search(s), plugins(p, s), recommendations(p, s, now_ms), github(p, s), backup(p, s, now_ms), imports(p),
-        Section { title: "", rows: [Row { note: "Store: $STORE" }] },
+        general(s), search(s), plugins(p, s), recommendations(p, s), github(p, s), backup(p, s), imports(p),
     ]
 }
 
 priv fn switch_row(s: Settings, switch: Switch, title: str, help: str) -> Row {
     Row {
         title: title.clone(), help: help.clone(),
-        controls: [.Switch { label: title.clone(), on: is_on(s, switch), press: .Flip(switch) }],
+        controls: [.Switch { on: is_on(s, switch), press: .Flip(switch) }],
     }
 }
 
-priv fn button(label: str, look: ButtonLook, enabled: bool, move press: Input) -> Control {
-    .Button { label: label.clone(), look, enabled, press }
+priv fn button(label: str, kind: look.ButtonKind, enabled: bool, move press: Input) -> Control {
+    .Button { label: label.clone(), kind, enabled, press }
 }
 
 priv fn general(s: Settings) -> Section {
@@ -90,14 +85,14 @@ priv fn plugins(p: Preferences, s: Settings) -> Section {
             title: "Screenshot folders",
             help: "Where Find Screenshots looks. Comma-separated absolute paths. macOS default is ~/Desktop; some setups redirect to ~/Pictures/Screenshots via defaults write com.apple.screencapture location.",
             controls: [.Field {
-                label: "Screenshot folders", text: p.dirs_text.clone(),
+                label: "Screenshot folders",
                 placeholder: "/Users/you/Desktop, /Users/you/Pictures/Screenshots", field: .ScreenshotDirs,
             }],
         },
     ] }
 }
 
-priv fn recommendations(p: Preferences, s: Settings, now_ms: u64) -> Section {
+priv fn recommendations(p: Preferences, s: Settings) -> Section {
     let rows: Vec<Row> = [switch_row(
         s, .Recommendations, "Smart palette ranking",
         "Trains a small on-device model from your usage history ( analytics.jsonl — never leaves the box) and reorders the empty palette by what's most likely to be useful right now, factoring in time of day and how often you pick each thing.",
@@ -105,11 +100,11 @@ priv fn recommendations(p: Preferences, s: Settings, now_ms: u64) -> Section {
     if s.config.enable_recommendations {
         let idle = p.model_work is .Idle
         rows.push(Row {
-            title: "Model status", help: if p.model is .Some(m) { m.summary(now_ms) } else { "Loading…" },
+            title: "Model status", help: if p.model is .Some(m) { m.summary(p.now_ms) } else { "Loading…" },
             controls: [
-                button(if p.model_work is .Training { .. } { "Training…" } else { "Retrain now" }, .Plain, idle, .Train),
+                button(if p.model_work is .Training { .. } { "Training…" } else { "Retrain now" }, .Normal, idle, .Train),
                 .Button {
-                    label: if p.model_work is .Clearing | .Rereading { .. } { "Clearing…" } else { "Reset model" }, look: .Danger, enabled: idle,
+                    label: if p.model_work is .Clearing | .Rereading { .. } { "Clearing…" } else { "Reset model" }, kind: .Dangerous, enabled: idle,
                     hint: "Delete the model file. Doesn't touch your analytics log.", press: .ClearModel,
                 },
             ],
@@ -156,16 +151,16 @@ priv fn github(p: Preferences, s: Settings) -> Section {
     }]
     if s.config.github_repos.is_empty() { rows.push(Row { help: "No repos tracked yet. Add one below." }) }
     for r in s.config.github_repos {
-        rows.push(Row { title: r.clone(), controls: [button("Remove", .Danger, true, .RemoveRepo(r.clone()))] })
+        rows.push(Row { title: r.clone(), controls: [button("Remove", .Dangerous, true, .RemoveRepo(r.clone()))] })
     }
     rows.push(Row { controls: [
-        .Field { label: "Repository to add", text: p.new_repo.clone(), placeholder: "owner/repo", field: .NewRepo },
+        .Field { label: "Repository to add", placeholder: "owner/repo", field: .NewRepo },
         button("Add", .Primary, true, .AddRepo),
     ] })
     Section { title: "GitHub", rows }
 }
 
-priv fn backup(p: Preferences, s: Settings, now_ms: u64) -> Section {
+priv fn backup(p: Preferences, s: Settings) -> Section {
     let rows: Vec<Row> = [
         switch_row(
             s, .Backup, "Enable git backup",
@@ -173,11 +168,11 @@ priv fn backup(p: Preferences, s: Settings, now_ms: u64) -> Section {
         ),
         Row {
             title: "Remote URL", help: "e.g. $REMOTE_EXAMPLE. Create an empty repo first; smallcast does the initial push for you.",
-            controls: [.Field { label: "Remote URL", text: p.remote_text.clone(), placeholder: REMOTE_EXAMPLE, field: .BackupRemote }],
+            controls: [.Field { label: "Remote URL", placeholder: REMOTE_EXAMPLE, field: .BackupRemote }],
         },
         Row {
             title: "Branch", help: "Defaults to main.",
-            controls: [.Field { label: "Branch", text: p.branch_text.clone(), placeholder: "", field: .BackupBranch }],
+            controls: [.Field { label: "Branch", field: .BackupBranch }],
         },
         switch_row(
             s, .BackupAnalytics, "Include analytics.jsonl",
@@ -185,7 +180,7 @@ priv fn backup(p: Preferences, s: Settings, now_ms: u64) -> Section {
         ),
     ]
     if p.backup is .Some(b) {
-        rows.push(b.status_row(now_ms))
+        rows.push(b.status_row(p.now_ms))
         let idle = p.backup_work is .Idle
         let running: Option<BackupAction> = match p.backup_work {
             .Running { action } | .Rereading { action, .. } => .Some(action),
@@ -194,12 +189,12 @@ priv fn backup(p: Preferences, s: Settings, now_ms: u64) -> Section {
         let buttons: Vec<Control> = []
         // A connected backup goes on using the address it was connected with until it is connected again.
         if !b.initialized || (b.remote is .Some(at) && at != s.config.backup.remote) {
-            buttons.push(button(if running == .Some(.Connect) { "Connecting…" } else { "Connect" }, .Primary, idle && !trim(p.remote_text).is_empty(), .Backup(.Connect)))
+            buttons.push(button(if running == .Some(.Connect) { "Connecting…" } else { "Connect" }, .Primary, idle && !trim(p.remote_text.value).is_empty(), .Backup(.Connect)))
         }
         if b.initialized {
             buttons.push(button(if running == .Some(.Sync) { "Syncing…" } else { "Sync now" }, .Primary, idle, .Backup(.Sync)))
-            buttons.push(button(if running == .Some(.Pull) { "Pulling…" } else { "Pull" }, .Plain, idle, .Backup(.Pull)))
-            buttons.push(button(if running == .Some(.ForcePush) { "Pushing…" } else { "Force push" }, .Danger, idle, .Backup(.ForcePush)))
+            buttons.push(button(if running == .Some(.Pull) { "Pulling…" } else { "Pull" }, .Normal, idle, .Backup(.Pull)))
+            buttons.push(button(if running == .Some(.ForcePush) { "Pushing…" } else { "Force push" }, .Dangerous, idle, .Backup(.ForcePush)))
         }
         rows.push(Row { controls: buttons })
     }
@@ -228,7 +223,7 @@ priv fn imports(p: Preferences) -> Section {
         .Looking => Row { title: "Looking for Raycast…", help: IMPORT_HELP },
         .Missing => Row { title: "Import from JSON", help: IMPORT_HELP },
         .Found(_) => Row {
-            title: "Raycast detected", help: RAYCAST_HELP, controls: [button("Open Raycast", .Plain, true, .OpenRaycast)],
+            title: "Raycast detected", help: RAYCAST_HELP, controls: [button("Open Raycast", .Normal, true, .OpenRaycast)],
         },
     }
     let importing = p.import_work is .Running { .. }

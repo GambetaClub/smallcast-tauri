@@ -10,6 +10,23 @@ const trimmed = {
   "Remote URL": (s) => s.trim(),
   Branch: (s) => s.trim() || "main",
 };
+/** The old screen as the native one draws it: the same words in capitals, and a switch ahead of its title. */
+export function drawn(screen) {
+  const out = [];
+  for (const [what, name, ...rest] of screen) {
+    const before = out.at(-1);
+    if (what === "section") out.push(["text", name.toUpperCase(), ""]);
+    else if (name === "esc to close") out.push(["button", name, "", true, ""]);
+    else if (what === "text" && /^\d\. /.test(name)) before[1] += `\n${name}`;
+    else if (what === "text") out.push([what, name, rest[0] === "badge-clipboard" ? "warning" : rest[0]]);
+    else if (what === "line") out.push(["text", name, ""], ["text", rest[0], ""]);
+    else if (what === "field") out.push([what, rest[1] || name, rest[0]]);
+    else if (what === "button") out.push([what, name, rest[0], rest[1], rest[1] ? rest[2] : ""]);
+    else out.splice(out.findLastIndex((t) => t[1] === name), 0, [what, name, ...rest]);
+  }
+  return out;
+}
+
 export const groupOf = (call) => (call.name.startsWith("set_backup") ? "backup" : "settings");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -99,7 +116,7 @@ export class Session {
       const rows = repos.args.flatMap((r) => [["text", r, ""], ["button", "Remove", "danger", true, ""]]);
       out = out.toSpliced(from, to - from, ...(rows.length ? rows : [["text", "No repos tracked yet. Add one below.", ""]]));
     }
-    return out;
+    return drawn(out);
   }
 
   /** The old screen shows nothing until it knows whether the app starts at login, so that is answered along with the opening. */
@@ -117,18 +134,17 @@ export class Session {
   }
 
   async enter() {
-    await this.step({ do: "press", label: "Add", row: "" }, () => this.old.key("Enter"));
+    await this.step({ do: "enter" }, () => this.old.key("Enter"));
   }
 
   async type(label, text) {
     this.typing = label;
-    await this.step({ do: "type", label, text }, () => this.old.type(label, text));
+    await this.step({ do: "type", label: this.old.find(label).placeholder || label, text }, () => this.old.type(label, text));
   }
 
   async leave() {
-    const label = this.typing;
     this.typing = null;
-    await this.step({ do: "leave", label }, () => this.old.blur());
+    await this.step({ do: "leave" }, () => this.old.blur());
   }
 
   async close() {

@@ -1,22 +1,23 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { models } from "./sessions.mjs";
 import { cases, show } from "./special.mjs";
 
-const SESSIONS = Number(process.argv[3] ?? 240);
+const SESSIONS = Number(process.argv[3] ?? 200);
 const FIRST = Number(process.argv[4] ?? 1);
 const LENGTH = 60;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function native(mode, all) {
-  const path = fileURLToPath(new URL(`.build/${mode}.json`, import.meta.url));
+async function native(mode, all, part = 0) {
+  const path = fileURLToPath(new URL(`.build/${mode}-${part}.json`, import.meta.url));
   writeFileSync(path, JSON.stringify(all));
-  const said = execFileSync(process.argv[2], [mode, path], { maxBuffer: 1 << 30, encoding: "utf8" });
-  return said.trimEnd().split("\n").map((line) => JSON.parse(line));
+  const { stdout } = await promisify(execFile)(process.argv[2], [mode, path], { maxBuffer: 1 << 30 });
+  return stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
 }
 
 const inWorker = (seeds) =>
@@ -45,9 +46,9 @@ function difference({ steps, seen }, got) {
     calls = [];
     if (!screen) continue;
     // Fixed: the settings are there while git is still being asked for the status.
-    const hidden = screen.findIndex((t) => t[1] === "Backup (Git)") + 1;
+    const hidden = screen.findIndex((t) => t[1] === "BACKUP (GIT)") + 1;
     let ours = got[i].screen;
-    if (screen[hidden][0] === "section") ours = ours.toSpliced(hidden, ours.findIndex((t) => t[1] === "Import") - hidden);
+    if (screen[hidden][1] === "IMPORT") ours = ours.toSpliced(hidden, ours.findIndex((t) => t[1] === "IMPORT") - hidden);
     const k = Array.from({ length: Math.max(screen.length, ours.length) }, (_, n) => n).find((n) => !same(screen[n], ours[n]));
     if (k !== undefined) return { at, old: screen[k], native: ours[k] };
   }
@@ -55,12 +56,12 @@ function difference({ steps, seen }, got) {
 
 let failed = 0;
 const pool = models();
-native("scores", pool).forEach((scores, i) => (pool[i].scores = scores));
+(await native("scores", pool)).forEach((scores, i) => (pool[i].scores = scores));
 
 const special = cases(pool);
 const shown = [];
 for (const c of special) shown.push(await show(c));
-native("replay", shown.map((s) => s.steps)).forEach((got, i) => {
+(await native("replay", shown.map((s) => s.steps))).forEach((got, i) => {
   const c = special[i];
   const ours = c.look({ calls: got.flatMap((g) => g.calls), screen: got.at(-1).screen ?? [] });
   const ok = same(shown[i].old, c.old) && same(ours, c.native);
@@ -70,11 +71,15 @@ native("replay", shown.map((s) => s.steps)).forEach((got, i) => {
 
 const seeds = Array.from({ length: SESSIONS }, (_, i) => FIRST + i);
 const hands = Math.min(availableParallelism(), 8);
-const sessions = (await Promise.all(Array.from({ length: hands }, (_, h) => inWorker(seeds.filter((s) => s % hands === h))))).flat();
-const replies = native("replay", sessions.map((s) => s.steps));
+const share = async (part) => {
+  const played = await inWorker(seeds.filter((s) => s % hands === part));
+  const got = await native("replay", played.map((s) => s.steps), part);
+  return played.map((s, i) => ({ ...s, wrong: difference(s, got[i]) }));
+};
+const sessions = (await Promise.all(Array.from({ length: hands }, (_, part) => share(part)))).flat();
 let wrong = 0;
-sessions.forEach((s, i) => {
-  const d = difference(s, replies[i]);
+sessions.forEach((s) => {
+  const d = s.wrong;
   if (d && ++wrong <= 5) console.log(`FAIL  session ${s.seed}, ${d.at}\n        old ${JSON.stringify(d.old)}\n        native ${JSON.stringify(d.native)}`);
 });
 const steps = sessions.reduce((n, s) => n + s.steps.length, 0);

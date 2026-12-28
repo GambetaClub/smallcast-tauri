@@ -4,7 +4,7 @@ pub enum Input {
     Open(store.Config),
     Close,
     Flip(Switch),
-    Typed { field: Field, text: str },
+    Typed { field: Field, change: ui.FieldChange },
     Left(Field),
     AddRepo,
     RemoveRepo(str),
@@ -78,13 +78,18 @@ priv enum Raycast { Looking, Missing, Found(str) }
 
 /// Lives as long as the app: work that is still running when the screen closes is still running when it opens again.
 pub struct Preferences {
+    pub light: bool = false,
+    /// Set before drawing.
+    pub now_ms: u64 = 0,
+    /// The app takes these after every update.
+    pub requests: Vec<Request> = [],
     priv saved: Settings,
     priv waiting: Vec<Waiting> = [],
     priv last_id: u64 = 0,
-    priv dirs_text: str = "",
-    priv new_repo: str = "",
-    priv remote_text: str = "",
-    priv branch_text: str = "",
+    priv dirs_text: ui.TextField = ui.TextField {},
+    priv new_repo: ui.TextField = ui.TextField {},
+    priv remote_text: ui.TextField = ui.TextField {},
+    priv branch_text: ui.TextField = ui.TextField {},
     priv editing: Option<Field> = Option.None,
     priv model: Option<ModelStatus> = Option.None,
     priv model_id: u64 = 0,
@@ -101,34 +106,33 @@ pub fn Preferences.new(config: store.Config) -> Preferences {
     Preferences { saved: Settings { config: config.clone(), login: false } }
 }
 
-pub fn Preferences.update(mut p: Preferences, move input: Input) -> Vec<Request> {
-    let out: Vec<Request> = []
+pub fn Preferences.update(mut p: Preferences, move input: Input) {
     let had_model = !(input is .Open(_)) && shown(p).config.enable_recommendations
-    // Leaving a field and leaving the screen are not always announced, and neither may lose what was typed.
-    if p.editing is .Some(field) && input.leaves(field) { p.save_text(field, mut out) }
+    // Escape closes the screen without leaving the field first, and what was typed must not be lost.
+    if p.editing is .Some(field) && input.leaves(field) { p.save_text(field) }
     match move input {
-        .Open(config) => p.open(move config, mut out),
-        .Close => out.push(.Close),
-        .Flip(switch) => p.change(.Flip { switch, on: !is_on(shown(p), switch) }, mut out),
-        .Typed { field, text } => p.type_in(field, move text),
-        .Left(field) => p.save_text(field, mut out),
-        .AddRepo => p.add_repo(mut out),
-        .RemoveRepo(name) => p.change(.GithubRepos([r.clone() for r in shown(p).config.github_repos if r != name]), mut out),
+        .Open(config) => p.open(move config),
+        .Close => p.requests.push(.Close),
+        .Flip(switch) => p.change(.Flip { switch, on: !is_on(shown(p), switch) }),
+        .Typed { field, change } => p.type_in(field, change),
+        .Left(field) => p.save_text(field),
+        .AddRepo => p.add_repo(),
+        .RemoveRepo(name) => p.change(.GithubRepos([r.clone() for r in shown(p).config.github_repos if r != name])),
         .Train => if p.model_work is .Idle {
             let id = p.next_id()
             p.model_work = .Training { id }
-            out.push(.TrainModel { id })
+            p.requests.push(.TrainModel { id })
         },
         .ClearModel => if p.model_work is .Idle {
             p.model_work = .Clearing
-            out.push(.ClearModel)
+            p.requests.push(.ClearModel)
         },
-        .Backup(action) => p.press_backup(action, mut out),
+        .Backup(action) => p.press_backup(action),
         .ChooseFiles => if p.import_work is .Idle {
             p.import_work = .Choosing
-            out.push(.ChooseFiles { title: "Pick Raycast export file(s)", extension: "json" })
+            p.requests.push(.ChooseFiles { title: "Pick Raycast export file(s)", extension: "json" })
         },
-        .OpenRaycast => if p.raycast is .Found(path) { out.push(.OpenApp { path: path.clone() }) },
+        .OpenRaycast => if p.raycast is .Found(path) { p.requests.push(.OpenApp { path: path.clone() }) },
 
         .Saved { id, change } => p.settle(id, change),
         .LoginRead { id, on } => p.settle(id, .Flip { switch: .Login, on }),
@@ -142,13 +146,13 @@ pub fn Preferences.update(mut p: Preferences, move input: Input) -> Vec<Request>
         .ModelCleared => {
             let id = p.next_id()
             p.model_work = .Rereading { id }
-            out.push(.ReadModel { id })
+            p.requests.push(.ReadModel { id })
         }
         .ForcePushConfirmed(yes) => {
             p.backup_work = .Idle
-            if yes { p.start_backup(.ForcePush, mut out) }
+            if yes { p.start_backup(.ForcePush) }
         }
-        .BackupDone => p.end_backup(mut out),
+        .BackupDone => p.end_backup(),
         .BackupRead { id, status } => {
             if id > p.backup_id {
                 p.backup = .Some(status)
@@ -161,23 +165,23 @@ pub fn Preferences.update(mut p: Preferences, move input: Input) -> Vec<Request>
             if !paths.is_empty() {
                 p.imported = ""
                 paths.reverse()
-                p.import_next(move paths, store.Imported { snippets: 0, quicklinks: 0, skipped: 0 }, mut out)
+                p.import_next(move paths, store.Imported { snippets: 0, quicklinks: 0, skipped: 0 })
             }
         }
         .Imported(n) => if std.mem.replace(mut p.import_work, .Idle) is .Running { left, sum } {
             p.import_next(left.clone(), store.Imported {
                 snippets: sum.snippets + n.snippets, quicklinks: sum.quicklinks + n.quicklinks, skipped: sum.skipped + n.skipped,
-            }, mut out)
+            })
         },
         .RaycastFound(path) => p.raycast = if path is .Some(at) { .Found(at.clone()) } else { .Missing },
-        .Failed { request, why } => p.fail_request(request, why, mut out),
+        .Failed { request, why } => p.fail_request(request, why),
     }
     if !had_model && shown(p).config.enable_recommendations {
         p.model = .None
         p.model_id = p.last_id
-        out.push(.ReadModel { id: p.next_id() })
+        let id = p.next_id()
+        p.requests.push(.ReadModel { id })
     }
-    out
 }
 
 priv fn Input.leaves(input: Input, field: Field) -> bool {
@@ -199,69 +203,74 @@ priv fn Preferences.next_id(mut p: Preferences) -> u64 {
     p.last_id
 }
 
-priv fn Preferences.open(mut p: Preferences, move config: store.Config, mut out: Vec<Request>) {
+priv fn Preferences.open(mut p: Preferences, move config: store.Config) {
     p.saved.config = config
     let now = shown(p)
-    p.dirs_text = std.text.join(now.config.screenshot_dirs, ", ")
-    p.new_repo = ""
-    p.remote_text = now.config.backup.remote.clone()
-    p.branch_text = now.config.backup.branch.clone()
+    p.dirs_text.set(std.text.join(now.config.screenshot_dirs, ", "))
+    p.new_repo.set("")
+    p.remote_text.set(now.config.backup.remote)
+    p.branch_text.set(now.config.backup.branch)
     p.editing = .None
     p.raycast = .Looking
     p.imported = ""
     p.backup = .None
-    out.push(.ReadBackup { id: p.next_id() })
-    out.push(.FindRaycast)
+    let read = p.next_id()
+    p.requests.push(.ReadBackup { id: read })
+    p.requests.push(.FindRaycast)
     let id = p.next_id()
     p.waiting.push(Waiting { id, change: .Flip { switch: .Login, on: now.login } })
-    out.push(.ReadLogin { id })
+    p.requests.push(.ReadLogin { id })
 }
 
-priv fn Preferences.type_in(mut p: Preferences, field: Field, move text: str) {
-    p.editing = .Some(field)
-    match field {
-        .ScreenshotDirs => p.dirs_text = text,
-        .NewRepo => p.new_repo = text,
-        .BackupRemote => p.remote_text = text,
-        .BackupBranch => p.branch_text = text,
+priv fn tidy(mut f: ui.TextField, text: str) { if f.value != text { f.set(text) } }
+
+priv fn Preferences.type_in(mut p: Preferences, field: Field, change: ui.FieldChange) {
+    let action = match field {
+        .ScreenshotDirs => p.dirs_text.apply_change(change),
+        .NewRepo => p.new_repo.apply_change(change),
+        .BackupRemote => p.remote_text.apply_change(change),
+        .BackupBranch => p.branch_text.apply_change(change),
     }
+    if action is .Changed { p.editing = .Some(field) }
 }
 
-priv fn Preferences.save_text(mut p: Preferences, field: Field, mut out: Vec<Request>) {
+priv fn Preferences.save_text(mut p: Preferences, field: Field) {
     p.editing = .None
     let now = shown(p).config
     match field {
         .ScreenshotDirs => {
-            let dirs = folders(p.dirs_text)
-            p.dirs_text = std.text.join(dirs, ", ")
-            if dirs != now.screenshot_dirs { p.change(.ScreenshotDirs(dirs), mut out) }
+            let dirs = folders(p.dirs_text.value)
+            tidy(mut p.dirs_text, std.text.join(dirs, ", "))
+            if dirs != now.screenshot_dirs { p.change(.ScreenshotDirs(dirs)) }
         }
         .NewRepo => {},
         .BackupRemote => {
-            let remote = trim(p.remote_text)
-            p.remote_text = remote.clone()
-            if remote != now.backup.remote { p.change(.BackupRemote(remote), mut out) }
+            let remote = trim(p.remote_text.value)
+            tidy(mut p.remote_text, remote)
+            if remote != now.backup.remote { p.change(.BackupRemote(remote)) }
         }
         .BackupBranch => {
-            let branch = or_main(trim(p.branch_text))
-            p.branch_text = branch.clone()
-            if branch != now.backup.branch { p.change(.BackupBranch(branch), mut out) }
+            let branch = or_main(trim(p.branch_text.value))
+            tidy(mut p.branch_text, branch)
+            if branch != now.backup.branch { p.change(.BackupBranch(branch)) }
         }
     }
 }
 
-priv fn Preferences.add_repo(mut p: Preferences, mut out: Vec<Request>) {
+priv fn Preferences.add_repo(mut p: Preferences) {
     let repos = shown(p).config.github_repos.clone()
-    if repo_name(std.mem.take(mut p.new_repo)) is .Some(name) && !repos.contains(name) {
+    let typed = p.new_repo.value.clone()
+    p.new_repo.set("")
+    if repo_name(typed) is .Some(name) && !repos.contains(name) {
         repos.push(name.clone())
-        p.change(.GithubRepos(repos), mut out)
+        p.change(.GithubRepos(repos))
     }
 }
 
-priv fn Preferences.change(mut p: Preferences, move change: Change, mut out: Vec<Request>) {
+priv fn Preferences.change(mut p: Preferences, move change: Change) {
     let id = p.next_id()
     p.waiting.push(Waiting { id, change: change.clone() })
-    out.push(if change is .Flip { switch: .Login, on } { .StartAtLogin { id, on } } else { .Save { id, change } })
+    p.requests.push(if change is .Flip { switch: .Login, on } { .StartAtLogin { id, on } } else { .Save { id, change } })
 }
 
 priv fn Preferences.settle(mut p: Preferences, id: u64, change: Change) {
@@ -280,30 +289,30 @@ priv fn Preferences.end_model_work(mut p: Preferences, id: u64) {
     if ended { p.model_work = .Idle }
 }
 
-priv fn Preferences.press_backup(mut p: Preferences, action: BackupAction, mut out: Vec<Request>) {
+priv fn Preferences.press_backup(mut p: Preferences, action: BackupAction) {
     if !(p.backup_work is .Idle) { return }
     if action == .Connect {
-        p.save_text(.BackupRemote, mut out)
-        if p.remote_text.is_empty() { return }
+        p.save_text(.BackupRemote)
+        if p.remote_text.value.is_empty() { return }
     }
     if action == .ForcePush {
         p.backup_work = .Asking
-        out.push(.ConfirmForcePush { question: FORCE_PUSH })
+        p.requests.push(.ConfirmForcePush { question: FORCE_PUSH })
     } else {
-        p.start_backup(action, mut out)
+        p.start_backup(action)
     }
 }
 
-priv fn Preferences.start_backup(mut p: Preferences, action: BackupAction, mut out: Vec<Request>) {
+priv fn Preferences.start_backup(mut p: Preferences, action: BackupAction) {
     p.backup_work = .Running { action }
-    out.push(.Backup(action))
+    p.requests.push(.Backup(action))
 }
 
-priv fn Preferences.end_backup(mut p: Preferences, mut out: Vec<Request>) {
+priv fn Preferences.end_backup(mut p: Preferences) {
     let .Running { action } = p.backup_work else { return }
     let id = p.next_id()
     p.backup_work = .Rereading { action, id }
-    out.push(.ReadBackup { id })
+    p.requests.push(.ReadBackup { id })
 }
 
 priv fn Preferences.end_backup_work(mut p: Preferences, id: u64) {
@@ -311,52 +320,52 @@ priv fn Preferences.end_backup_work(mut p: Preferences, id: u64) {
 }
 
 /// `left` is in reverse order.
-priv fn Preferences.import_next(mut p: Preferences, move left: Vec<str>, sum: store.Imported, mut out: Vec<Request>) {
+priv fn Preferences.import_next(mut p: Preferences, move left: Vec<str>, sum: store.Imported) {
     let .Ok(path) = try left.pop() else {
         p.imported = import_result(sum)
         return
     }
     p.import_work = .Running { left, sum }
-    out.push(.Import { path })
+    p.requests.push(.Import { path })
 }
 
-priv fn Preferences.fail_request(mut p: Preferences, request: Request, why: str, mut out: Vec<Request>) {
+priv fn Preferences.fail_request(mut p: Preferences, request: Request, why: str) {
     match request {
         .Save { id, .. } => {
             p.waiting.retain { w => w.id != id }
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
         }
         .StartAtLogin { id, .. } => {
             p.waiting.retain { w => w.id != id }
-            out.push(.ShowError("Autostart: $why"))
+            p.requests.push(.ShowError("Autostart: $why"))
         }
         .ReadLogin { id } => p.settle(id, .Flip { switch: .Login, on: false }),
         .ReadModel { id } | .TrainModel { id } => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             p.end_model_work(id)
         }
         .ClearModel => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             p.model_work = .Idle
         }
         .ConfirmForcePush { .. } => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             p.backup_work = .Idle
         }
         .Backup(_) => {
-            out.push(.ShowError(why.clone()))
-            p.end_backup(mut out)
+            p.requests.push(.ShowError(why.clone()))
+            p.end_backup()
         }
         .ReadBackup { id } => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             p.end_backup_work(id)
         }
         .ChooseFiles { .. } => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             p.import_work = .Idle
         }
         .Import { .. } => {
-            out.push(.ShowError(why.clone()))
+            p.requests.push(.ShowError(why.clone()))
             if std.mem.replace(mut p.import_work, .Idle) is .Running { sum, .. } && sum.snippets + sum.quicklinks > 0 {
                 p.imported = import_result(sum)
             }

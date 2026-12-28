@@ -1,4 +1,4 @@
-import { Session } from "./session.mjs";
+import { Session, drawn } from "./session.mjs";
 import { statusOf } from "./sessions.mjs";
 
 const BASE = {
@@ -12,7 +12,7 @@ const CONNECTED = {
 const withBackup = (backup) => ({ ...BASE, backup: { ...BASE.backup, ...backup } });
 
 const isOn = (label) => (v) => v.screen.find((t) => t[0] === "switch" && t[1] === label)[2];
-const textIn = (label) => (v) => v.screen.find((t) => t[0] === "field" && t[1] === label)[2];
+const typedIn = (label) => (v) => v.screen.find((t) => t[0] === "field" && t[1] === label)[2];
 const button = (...labels) => (v) => v.screen.filter((t) => t[0] === "button" && labels.includes(t[1])).map((t) => [t[1], t[3]]);
 const sent = (...names) => (v) => v.calls.filter((c) => names.includes(c[0]));
 const says = (start) => (v) => v.screen.find((t) => t[0] === "text" && t[1].startsWith(start))?.[1] ?? null;
@@ -97,7 +97,7 @@ export const cases = (pool) => {
           await s.enter();
         }
       },
-      look: (v) => sent("set_github_repos")(v).at(-1)[1], old: ["acme/one", "acme/three"], native: ["acme/one", "acme/two", "acme/three"],
+      look: (v) => sent("set_github_repos")(v).at(-1)?.[1], old: ["acme/one", "acme/three"], native: ["acme/one", "acme/two", "acme/three"],
     },
     {
       name: "a name that is no repository is listed though the back end drops it",
@@ -137,14 +137,14 @@ export const cases = (pool) => {
         await s.type("Branch", "");
         await s.leave();
       },
-      look: textIn("Branch"), old: "", native: "main",
+      look: typedIn("Branch"), old: "", native: "main",
     },
     {
       name: "leaving a field that was not changed writes the settings again",
       async steps(s) {
         await s.open(false);
         await s.old.do(() => s.old.find("Screenshot folders").focus());
-        await s.step({ do: "leave", label: "Screenshot folders" }, () => s.old.blur());
+        await s.step({ do: "leave" }, () => s.old.blur());
       },
       look: sent("set_screenshot_dirs"), old: [["set_screenshot_dirs", ["/a"]]], native: [],
     },
@@ -275,7 +275,7 @@ export const cases = (pool) => {
 export async function show(c) {
   const s = new Session(c.config ?? BASE);
   await c.steps(s);
-  const view = { calls: s.old.calls.map((x) => [x.name, x.raw]), screen: s.old.screen() };
+  const view = { calls: s.old.calls.map((x) => [x.name, x.raw]), screen: drawn(s.old.screen() ?? []) };
   await s.old.end();
   return { steps: s.steps, old: c.look(view) };
 }
