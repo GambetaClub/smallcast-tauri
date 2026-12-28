@@ -620,10 +620,25 @@ def modes(base):
         check(p.stat().st_mode & 0o777 == want, f"{p} has mode {p.stat().st_mode & 0o777:o}")
 
 
+def far_dates(base):
+    last_day = 8_210_266_876_799
+    opens = [0, 253_402_300_799, 253_402_300_800, last_day, last_day + 1, 2**64 // 1000]
+    body = base / "home/.claude/skills/old/SKILL.md"
+    body.parent.mkdir(parents=True)
+    body.write_text("x")
+    os.utime(body, (-1000, -1000))
+    got = {}
+    for side, program in ("b", BLOOD), ("r", RUST):
+        root = store_at(base / side)
+        (root / "analytics.jsonl").write_text("".join(json.dumps({"kind": "open", "ts": s * 1000 + 615 * (s > last_day + 1)}) + "\n" for s in opens))
+        got[side] = results_of(program, base / side, [{"op": "summary"}, {"op": "skills"}], base / "home")
+    check(got["b"] == got["r"] and len(got["b"][0]["daily_opens"]) == 4, f"{got}")
+
+
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
     killed_mid_write, disk_full, two_writers, cut_event_line, missing_config, rev_at_maximum, append_on_full_disk, unreadable_event_line,
-    too_large_setting, import_on_full_disk, import_beside_locked_file, modes,
+    too_large_setting, import_on_full_disk, import_beside_locked_file, modes, far_dates,
 ]
 
 

@@ -1,5 +1,8 @@
 namespace store
 
+// The last second the old app can name a day for.
+priv const MAX_SECONDS: u64 = 8_210_266_876_799
+
 /// `ts` is Unix milliseconds.
 pub struct Event { pub ts: u64, pub session_id: str, pub kind: str, pub data: std.json.Value }
 
@@ -100,7 +103,7 @@ pub fn summarize_events(root: str) -> Summary needs { std.sys.Fs } fails { std.s
         let data = ev.get_view("data")
         if kind == "open" {
             s.opens += 1
-            if ts is .Some(t) { bump(mut days, day_of(t)) }
+            if ts is .Some(t) && t / 1000 <= MAX_SECONDS { bump(mut days, day_of(t)) }
             continue
         }
         if kind != "execute" && kind != "no_results" { continue }
@@ -169,6 +172,7 @@ priv fn ranked(m: Map<str, u64>) -> Vec<Tally> {
 priv fn day_of(ms: u64) -> str {
     let d = std.time.civil_from_days((ms / 86_400_000).to_i64())
     let out: str = ""
+    if d.year > 9999 { out.push("+") }
     out.push_u64_pad_start(d.year.to_u64(), 4, ZERO)
     out.push("-")
     out.push_u64_pad_start(d.month.to_u64(), 2, ZERO)

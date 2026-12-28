@@ -59,7 +59,7 @@ priv fn skills_in(dir: str, source: str) -> Vec<Skill> needs { std.sys.Fs } {
         let front = parse_frontmatter(content)
         out.push(Skill {
             id: "$source:${child.1}", name: front.name ?? child.1.clone(), description: front.description ?? "",
-            path, source: source.clone(), size: st.len, modified_at: (st.modified.ns / 1_000_000).to_u64(),
+            path, source: source.clone(), size: st.len, modified_at: std.num.max(0i64, st.modified.ns / 1_000_000).to_u64(),
         })
     }
     out
