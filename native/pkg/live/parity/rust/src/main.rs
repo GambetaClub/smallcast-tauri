@@ -1,5 +1,20 @@
 #![allow(dead_code)]
 
+extern crate self as tauri;
+
+pub struct AppHandle;
+
+pub trait Manager {
+    fn get_webview_window(&self, _: &str) -> Option<&Self> {
+        None
+    }
+    fn hide(&self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+
+impl Manager for AppHandle {}
+
 #[path = "../../../../../../desktop/src-tauri/src/agents.rs"]
 mod agents;
 #[path = "../../../../../../desktop/src-tauri/src/files.rs"]
@@ -21,8 +36,25 @@ mod docker_ps {
     include!(concat!(env!("OUT_DIR"), "/docker_ps.rs"));
 }
 
+mod actions {
+    use std::collections::HashMap;
+
+    pub enum OpenIn {
+        DefaultBrowser,
+        Chrome,
+        Safari,
+    }
+
+    include!(concat!(env!("OUT_DIR"), "/actions.rs"));
+
+    pub fn open(url: &str, args: &HashMap<String, String>, open_in: OpenIn) -> Result<(), String> {
+        open_url(&substitute_placeholders(url, args), open_in)
+    }
+}
+
 mod commands {
     use crate::files::{self, FileEntry, FileSearchOpts};
+    use crate::AppHandle;
     use std::sync::RwLock;
 
     pub struct Config {
@@ -54,6 +86,13 @@ fn main() {
     println!("{}", run(&op).unwrap_or_else(|why| json!({ "error": why })));
 }
 
+fn finished<T>(work: impl Future<Output = T>) -> T {
+    match pin!(work).poll(&mut task::Context::from_waker(task::Waker::noop())) {
+        task::Poll::Ready(r) => r,
+        task::Poll::Pending => unreachable!(),
+    }
+}
+
 fn run(op: &Value) -> Result<Value, String> {
     let text = |key: &str| op[key].as_str().unwrap_or_default().to_string();
     let texts = |key: &str| -> Vec<String> { serde_json::from_value(op[key].clone()).unwrap() };
@@ -78,11 +117,7 @@ fn run(op: &Value) -> Result<Value, String> {
         }))),
         "screenshots" => {
             let store = RwLock::new(commands::Store { config: commands::Config { screenshot_dirs: texts("dirs") } });
-            let found = pin!(commands::search_screenshots(None, commands::StoreState(&store)));
-            match found.poll(&mut task::Context::from_waker(task::Waker::noop())) {
-                task::Poll::Ready(r) => r.map(|v| json!(v)),
-                task::Poll::Pending => unreachable!(),
-            }
+            finished(commands::search_screenshots(None, commands::StoreState(&store))).map(|v| json!(v))
         }
         "activate" => done(agents::activate(&agents::AgentEntry {
             pid: 1,
@@ -97,6 +132,17 @@ fn run(op: &Value) -> Result<Value, String> {
         "shell" => done(docker_ps::open_shell(&text("id"))),
         "logs" => done(docker_ps::open_logs(&text("id"))),
         "open_url" => done(vite_ports::open_url(&text("url"))),
+        "settings" => done(vite_ports::open_url(&format!("{}{}", text("prefix"), text("pane")))),
+        "quicklink" => done(actions::open(
+            &text("url"),
+            &serde_json::from_value(op["answers"].clone()).unwrap(),
+            match text("browser").as_str() {
+                "chrome" => actions::OpenIn::Chrome,
+                "safari" => actions::OpenIn::Safari,
+                _ => actions::OpenIn::DefaultBrowser,
+            },
+        )),
+        "app" => done(finished(commands::execute_app(text("path"), AppHandle))),
         "open_file" => done(files::open_in_default_app(&text("path"))),
         "reveal" => done(files::reveal_in_finder(&text("path"))),
         "lock" => done(system::lock_screen()),

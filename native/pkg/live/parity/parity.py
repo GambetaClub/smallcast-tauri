@@ -33,7 +33,7 @@ def check(ok, what):
 
 def only_standins_can_run():
     rust = HERE.parents[3] / "desktop/src-tauri/src"
-    for name in ["agents", "docker_ps", "files", "git", "github", "stats", "system", "vite_ports"]:
+    for name in ["actions", "agents", "docker_ps", "files", "git", "github", "stats", "system", "vite_ports"]:
         source = (rust / f"{name}.rs").read_text().split("#[cfg(test)]")[0]
         for started in re.findall(r"Command::new\((.*)", source):
             known = [f'"{p}")' for p in PROGRAMS + ["pbcopy"]] + ['dirs::home_dir()?.join(".local/bin/fsearch"))', "cmd);"]
@@ -454,7 +454,9 @@ def action(r, s):
         {"op": r.choice(["shell", "logs"]), "id": r.choice(IDS)},
         {"op": r.choice(["shell", "logs"]), "id": f"{r.getrandbits(48):012x}"},
         {"op": "open_url", "url": f"http{r.choice(['', 's'])}://example.com/{odd(r)}"},
-        {"op": r.choice(["open_file", "reveal"]), "path": path},
+        {"op": r.choice(["open_file", "reveal", "app"]), "path": path},
+        {"op": "app", "path": f"/Applications/{odd(r)}.app"},
+        {"op": "settings", "prefix": PREFIX, "pane": r.choice(PANES)},
         {"op": r.choice(BARE)},
     ])
     op["iterm"] = s.iterm
@@ -469,8 +471,29 @@ def action(r, s):
     check(planned[: len(ran)] == ran, f"{op}: planned {planned}, ran {ran}")
 
 
-KINDS = {agents: 5, vite: 5, docker: 2, git: 2, gh: 5, stats: 2, files: 5, screenshots: 2, action: 5}
-USES = {agents: ["ps", "lsof", "git"], vite: ["ps", "lsof", "git"], docker: ["docker"], git: ["git"], gh: ["gh"], stats: ["sysctl", "vm_stat", "df", "pmset"], files: ["fsearch"], screenshots: ["defaults", "fsearch"], action: ["osascript", "pmset"]}
+OLD_APP = HERE.parents[3] / "desktop"
+PREFIX = re.search(r'id\.startsWith\("settings:"\).*?openUrl\(`([^$]*)\$\{id\.slice\("settings:"\.length\)\}`\)', (OLD_APP / "src/App.tsx").read_text(), re.S)[1]
+PANES = re.findall(r'^    \("([^"]+)", ', (OLD_APP / "src-tauri/src/commands.rs").read_text().split("const SETTINGS_PANES")[1].split("];")[0], re.M)
+ADDRESSES = [
+    "https://example.com/?q={q}", "https://example.com/{q}/{name}", "mailto:{name}@example.com", "x-example://run?a={q}", "example.com", "{q}", "{name}{q}",
+    "file:///tmp/{q}", "/Users/someone/{name}.txt", "~/Notes", "notes/{q}", "plain words {q}", "", " -a", "\u2013x", "{", "}", "{}", "}{q}{", "{q{name}}", "{ q }", "{q", "{é}",
+]
+
+
+def quicklink(r, s):
+    answers = {k: r.choice([odd(r), "", "{q}", "{name}", "a b&c=d", "}", "-aCalculator"]) for k in r.sample(["q", "name", "", "é", " q ", "q{name"], r.randint(0, 6))}
+    url = r.choice(ADDRESSES) + some(r, 0.4, r.choice(ADDRESSES))
+    s.reply(["open"], **some(r, 0.2, {"noise": 200_000}, {}))
+    op = {"op": "quicklink", "url": some(r, 0.05, "-") + url, "answers": answers, "browser": r.choice(["default", "chrome", "safari"])}
+    want, want_calls, got, got_calls = s.both(op)
+    if want_calls[0]["call"][-1].startswith("-"):
+        check(want is None and got == {"error": "refused"} and not got_calls, f"{op}: not refused: {got} {got_calls}")
+    else:
+        compare(op, want, want_calls, got, got_calls)
+
+
+KINDS = {quicklink: 5, agents: 5, vite: 5, docker: 2, git: 2, gh: 5, stats: 2, files: 5, screenshots: 2, action: 5}
+USES = {quicklink: ["osascript"], agents: ["ps", "lsof", "git"], vite: ["ps", "lsof", "git"], docker: ["docker"], git: ["git"], gh: ["gh"], stats: ["sysctl", "vm_stat", "df", "pmset"], files: ["fsearch"], screenshots: ["defaults", "fsearch"], action: ["osascript", "pmset"]}
 
 
 def seeded(seed):
@@ -637,10 +660,22 @@ def hostile_targets(s):
     s.reply(["open"])
     refused = [{"op": "shell", "id": "--privileged"}, {"op": "logs", "id": "-f"}, {"op": "open_url", "url": "-aCalculator"}, {"op": "open_url", "url": "file:///x.app"}]
     refused += [{"op": "open_file", "path": "-aCalculator"}, {"op": "reveal", "path": "x"}, {"op": "open_file", "path": "https://example.com"}]
+    refused += [{"op": "settings", "prefix": PREFIX, "pane": p} for p in ["", "a b", "x?y", "é", "a/b", "a:b", "x\ny"]]
+    refused += [{"op": "app", "path": "-aCalculator"}, {"op": "app", "path": "Calculator.app"}]
+    for browser in "default", "chrome", "safari":
+        refused += [{"op": "quicklink", "browser": browser, "url": u, "answers": {"q": "-aCalculator", "e": ""}} for u in ["-aCalculator", "-", "--args", "{q}", "{e}{q}", "{e}-R"]]
     for op in refused:
         want, want_calls, got, calls = s.both(op)
         check(want is None and len(want_calls) == 1, f"{op}: the Rust version refuses it now")
         check(got == {"error": "refused"} and not calls, f"{op}: {got} {calls}")
+
+
+def every_pane(s):
+    check(len(PANES) > 30 and PREFIX.endswith(":"), f"{PREFIX} {PANES}")
+    s.reply(["open"])
+    for pane in PANES:
+        s.same({"op": "settings", "prefix": PREFIX, "pane": pane})
+        check(s.calls[0]["call"] == ["open", PREFIX + pane], f"{s.calls}")
 
 
 def open_fails(s):
@@ -673,7 +708,7 @@ HANGS = [hangs(p, side) for p in OPS for side in (RUST, BLOOD)] + [
 ]
 SPECIAL = [
     big_output, closed_early, cut_names, sealed_volume, locale, empty_query, similar_home, nested_folders, hostile_tty, hostile_targets,
-    open_fails, absurd_numbers, nothing_installed,
+    every_pane, open_fails, absurd_numbers, nothing_installed,
 ]
 
 

@@ -47,7 +47,16 @@ priv fn actions(op: std.json.Value, name: str) -> Vec<live.Action> fails { live.
     if name == "shell" { return [live.container_shell(text(op, "id")?, app)?] }
     if name == "logs" { return [live.container_logs(text(op, "id")?, app)?] }
     if name == "open_url" { return [live.open_url(text(op, "url")?)?] }
-    if name == "open_file" { return [live.open_file(text(op, "path")?)?] }
+    if name == "settings" { return [live.open_settings(text(op, "pane")?)?] }
+    if name == "quicklink" {
+        let browser: live.Browser = match text(op, "browser")? {
+            "chrome" => .Chrome,
+            "safari" => .Safari,
+            _ => .Default,
+        }
+        return [live.open_quicklink(text(op, "url")?, answers(op.get("answers")?), browser)?]
+    }
+    if name == "open_file" || name == "app" { return [live.open_file(text(op, "path")?)?] }
     if name == "reveal" { return [live.reveal_file(text(op, "path")?)?] }
     let what: live.SystemAction = if name == "lock" { .Lock } else if name == "sleep" { .Sleep } else if name == "empty_trash" {
         .EmptyTrash
@@ -55,6 +64,14 @@ priv fn actions(op: std.json.Value, name: str) -> Vec<live.Action> fails { live.
         fail std.NotFound {}
     }
     [live.system_action(what)]
+}
+
+priv fn answers(v: std.json.Value) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].as_str() ?? "") }
+    }
+    out
 }
 
 priv fn terminal(name: str) -> live.Terminal {
