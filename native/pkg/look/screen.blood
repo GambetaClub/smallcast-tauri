@@ -63,10 +63,18 @@ pub fn error<Msg>(mut v: ui.View<Msg>, key: str, text: str, c: Colors) {
 }
 
 pub fn key_cap<Msg>(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color, back: ui.Color) {
-    let style = v.style(ui.Style {
-        font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ink), bg: .Some(back), radius: 4.0, pad: ui.Insets.xy(6.0, 1.0),
-    })
-    v.text_box(key, text, .Hug, .Hug, style)
+    let style = ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ink), bg: .Some(back), radius: 4.0, pad: ui.Insets.xy(6.0, 1.0) }
+    plate(mut v, key, text, style, 0)
+}
+
+// A text node paints no background or corners, so a box around it does.
+fn plate<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style, states: u8) {
+    let back = v.style(style)
+    let ink = v.style(ui.Style { font: style.font, color: style.color })
+    v.col(key, ui.Box { w: .Hug, style: back }) { mut v =>
+        v.text_box("text", text, .Hug, .Hug, ink)
+        if states != 0 { v.describe(states, "") }
+    }
 }
 
 pub struct Hint { pub keys: str, pub what: str }
