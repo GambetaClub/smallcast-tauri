@@ -1,6 +1,5 @@
 namespace store.parity
 
-/// `main ROOT HOME OPS.json`: runs each operation and prints one JSON result a line.
 pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound } {
     let args = std.os.args()

@@ -47,14 +47,12 @@ pub fn Store.update_config(mut s: Store, change: (mut Config) -> ())
     s.config = config
 }
 
-/// The active workspace's snippets that are not deleted.
 pub fn Store.snippets(s: Store) -> Vec<Snippet> needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
     let items = s.load_snippets()?
     items.retain { x => !x.deleted }
     items
 }
 
-/// The active workspace's quicklinks that are not deleted.
 pub fn Store.quicklinks(s: Store) -> Vec<Quicklink> needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
     let items = s.load_quicklinks()?
     items.retain { x => !x.deleted }

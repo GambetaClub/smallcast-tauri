@@ -8,7 +8,6 @@ pub struct ClipboardEntry {
     pub extra: Vec<Member>,
 }
 
-/// The history on disk, newest first, and what this process last saw on the clipboard.
 pub struct Clipboard { priv root: str, priv last_seen: Option<str>, priv suppress: Option<str>, priv ids: std.uuid.Sequence }
 
 priv const MAX_ENTRIES: u64 = 200
@@ -25,8 +24,6 @@ pub fn Clipboard.entries(c: Clipboard) -> Vec<ClipboardEntry> needs { std.sys.Fs
     load_clipboard(c.root)?
 }
 
-/// Puts `text` first in the history. Skips empty and very long text, text that was just seen
-/// and text the app wrote itself.
 pub fn Clipboard.record(mut c: Clipboard, text: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, Corrupt } {
     if text.is_empty() || text.len() > MAX_TEXT_BYTES { return }
@@ -55,7 +52,6 @@ pub fn Clipboard.record(mut c: Clipboard, text: str)
     c.last_seen = .Some(text.clone())
 }
 
-/// Makes `record` ignore the next `text`: the app is about to put it on the clipboard itself.
 pub fn Clipboard.suppress_next(mut c: Clipboard, text: str) {
     c.suppress = .Some(text.clone())
     c.last_seen = .Some(text.clone())

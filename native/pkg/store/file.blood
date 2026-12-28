@@ -1,6 +1,6 @@
 namespace store
 
-/// A file that exists and cannot be read as what it should hold. It is never written over.
+/// A corrupt file is never written over.
 pub struct Corrupt { pub path: str, pub why: str }
 
 pub struct Missing { pub id: str }
@@ -9,7 +9,6 @@ priv const ZERO: std.text.Char = std.text.Char(48)
 priv const PRIVATE_FILE: u32 = 0o600
 priv const PRIVATE_DIR: u32 = 0o700
 
-/// Holds off every other writer of `root` until the descriptor closes.
 priv fn lock(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(root, .Read)?
     errdefer std.sys.Fs.close_quiet(move fd)

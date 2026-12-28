@@ -34,6 +34,7 @@ Thumbs.db
 
 # Runtime data (never commit the store)
 store/
+!native/pkg/store/
 *.local.json
 
 # Claude Code local state

@@ -12,6 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from pathlib import Path
 
+if sys.version_info < (3, 10):
+    sys.exit(f"parity.py needs Python 3.10 or newer, not {sys.version.split()[0]}")
+
 SEEDS = int(sys.argv[3]) if len(sys.argv) > 3 else 600
 WORK = Path(tempfile.mkdtemp(prefix="parity-"))
 WORK.chmod(0o755)
@@ -45,6 +48,11 @@ def run(program, base, ops, home=None, **options):
         argv = [BLOOD, root, home, script]
     else:
         argv = [RUST, script]
+        if sys.platform == "darwin":
+            support = home / "Library/Application Support"
+            support.parent.mkdir(exist_ok=True)
+            support.unlink(missing_ok=True)
+            support.symlink_to(base)
     env = {"HOME": str(home), "XDG_DATA_HOME": str(base)}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, **options)
     results = [json.loads(mask(line), parse_float=str) for line in done.stdout.split("\n") if line]
@@ -58,7 +66,7 @@ def results_of(program, base, ops, home=None, **options):
 
 
 def without_ties(op, result):
-    """The Rust version leaves skills of one name, and a skill and a link to it, in directory order."""
+    # The Rust version leaves skills of one name, and a skill and a link to it, in directory order.
     if op["op"] != "skills":
         return result
     out = []
@@ -101,8 +109,6 @@ def private(root):
         want = 0o700 if p.is_dir() else 0o600
         check(p.stat().st_mode & 0o777 == want, f"{p} has mode {p.stat().st_mode & 0o777:o}")
 
-
-# Random sequences
 
 WORDS = [
     "alpha", "Beta", "GAMMA", "déjà", "ÀÉ", "日本", "😀", "e\u0301", '"', "\\", "/", "\n", "\r\n", "\t", "\b", "\f", "\0",
@@ -299,8 +305,6 @@ def sequence(seed):
     shutil.rmtree(base)
     return None
 
-
-# Damaged stores
 
 SNIPPET = {"id": "s", "name": "n", "text": "t", "created_at": OLD, "updated_at": OLD}
 LINK = {"id": "q", "name": "n", "url": "u", "created_at": OLD, "updated_at": OLD}

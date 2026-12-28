@@ -1,6 +1,6 @@
 namespace store
 
-/// One line of `analytics.jsonl`; `ts` is Unix milliseconds.
+/// `ts` is Unix milliseconds.
 pub struct Event { pub ts: u64, pub session_id: str, pub kind: str, pub data: std.json.Value }
 
 pub struct Tally { pub name: str, pub count: u64 }
@@ -46,7 +46,6 @@ pub fn append_events(root: str, events: Vec<Event>) needs { std.sys.Fs } fails {
     std.sys.Fs.write_all(fd, out)?
 }
 
-/// Whether an earlier append was cut short, so that the next one must start a new line.
 priv fn ends_mid_line(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = try { std.sys.Fs.open(path, .Read)? } catch {
         std.sys.IoError { kind: .NotFound, .. } => { return false }
@@ -57,7 +56,6 @@ priv fn ends_mid_line(path: str) -> bool needs { std.sys.Fs } fails { std.sys.Io
     size > 0 && std.sys.Fs.read_exact_at(fd, size - 1, 1)?[0] != '\n'
 }
 
-/// The events among the last `limit` lines, newest first.
 pub fn recent_events(root: str, limit: u64) -> Vec<std.json.Value>
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let lines = event_lines(root)?

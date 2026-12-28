@@ -1,12 +1,10 @@
 namespace store
 
 pub struct Skill {
-    /// `<source>:<directory name>`.
     pub id: str,
     pub name: str,
     pub description: str,
     pub path: str,
-    /// `user`, or the plugin it came with.
     pub source: str,
     pub size: u64,
     /// Unix milliseconds.
@@ -15,7 +13,6 @@ pub struct Skill {
 
 priv const MAX_BODY_CHARS: u64 = 200_000
 
-/// Every SKILL.md under `home`'s `.claude`: the user's own first, then by name.
 pub fn list_skills(home: str) -> Vec<Skill> needs { std.sys.Fs } {
     let found = skills_in(std.path.join(home, ".claude/skills"), "user")
     let cache = std.path.join(home, ".claude/plugins/cache")
@@ -37,7 +34,6 @@ pub fn list_skills(home: str) -> Vec<Skill> needs { std.sys.Fs } {
     out
 }
 
-/// The SKILL.md at `path` without its frontmatter.
 pub fn skill_body(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let body = strip_frontmatter(std.sys.Fs.read_text(path)?)
     let n = 0u64
@@ -71,7 +67,6 @@ priv fn skills_in(dir: str, source: str) -> Vec<Skill> needs { std.sys.Fs } {
 
 priv struct Front { name: Option<str>, description: Option<str> }
 
-/// Reads only `name:` and `description:`; indented lines continue the value above them.
 priv fn parse_frontmatter(content: str) -> Front {
     let front = Front { name: .None, description: .None }
     let lines = content.lines()
