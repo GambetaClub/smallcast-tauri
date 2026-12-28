@@ -1,0 +1,112 @@
+namespace launcher
+
+/// The picture on the left. The app draws or loads it.
+@derive(Eq)
+pub enum Icon {
+    App { path: str }
+    Picture { path: str }
+    File { path: str }
+    Folder
+    Command { id: str }
+    Kind { mark: Mark }
+}
+
+/// The small picture on the right, which stands for the badge.
+@derive(Copy, Eq, std.Show)
+pub enum Mark {
+    Command, App, Snippet, Sensitive, Quicklink, Agent, Vite, Docker, Logs, Clipboard, Image, Folder, Pdf, File, Skill, Calc,
+    PullRequest, Issue
+}
+
+pub struct Row {
+    pub title: str
+    pub subtitle: str
+    pub badge: str
+    pub mark: Mark
+    pub icon: Icon
+    pub keyword: str = ""
+}
+
+pub fn Lists.row(l: Lists, item: Item, calc: Option<rank.Calc>, now_ms: u64) -> Row {
+    match item {
+        .Calc => {
+            let (expr, result) = match calc { .Some(c) => (c.expr.clone(), c.result.clone()), .None => ("", "") }
+            kind_row("= $result", "$expr — ↵ to copy", "Calc", .Calc)
+        }
+        .Command { at } => {
+            let c = l.commands[at]
+            Row { icon: .Command(c.id.clone()), ..kind_row(c.name, c.subtitle, "Command", .Command) }
+        }
+        .Snippet { at } => {
+            let s = l.snippets[at]
+            let keyword = s.keyword.clone() ?? ""
+            // The text itself may be a secret and the screen may be shared.
+            let row = kind_row(s.name, if keyword.is_empty() { "" } else { "keyword: $keyword" }, if s.sensitive { "🔒 Sensitive" } else { "Snippet" }, .Snippet)
+            if s.sensitive { row.mark = .Sensitive }
+            row.keyword = keyword
+            row
+        }
+        .Quicklink { at } => {
+            let q = l.quicklinks[at]
+            Row { keyword: q.keyword.clone() ?? "", ..kind_row(q.name, q.url, "Quicklink", .Quicklink) }
+        }
+        .App { at } => {
+            let a = l.apps[at]
+            Row { icon: .App(a.path.clone()), ..kind_row(a.name, a.path, "App", .App) }
+        }
+        .Clipboard { at } => {
+            let c = l.clipboard[at]
+            let title = one_line(c.text)
+            kind_row(if title.is_empty() { "(empty)" } else { title }, "${c.char_count} chars · ${age_since(c.copied_at, now_ms)}", "Clipboard", .Clipboard)
+        }
+        .File { at } => file_row(l.files[at], now_ms),
+        .Skill { at } => {
+            let s = l.skills[at]
+            let badge = if s.source == "user" { "Skill" } else { "Skill · ${s.source}" }
+            kind_row(s.name, if s.description.is_empty() { s.path } else { s.description }, badge, .Skill)
+        }
+        .Agent { at } => {
+            let a = l.agents[at]
+            let sub = "${a.cwd}${git_text(a.git)} · ${a.terminal.app()} · ${a.elapsed}"
+            kind_row(if a.project.is_empty() { "unknown project" } else { a.project }, sub, "Agent", .Agent)
+        }
+        .Server { at } => {
+            let v = l.servers[at]
+            kind_row("${v.project} · :${v.port}", "${v.url}${git_text(v.git)} · ${v.cwd} · ${v.elapsed}", "Vite", .Vite)
+        }
+        .Shell { at } => container_row(l.containers[at], "shell", "Docker", .Docker),
+        .Logs { at } => container_row(l.containers[at], "logs", "Logs", .Logs),
+        .PullRequest { at } => {
+            let p = l.pull_requests[at]
+            let sub = "${p.repo}#${p.number}${author(p.author)}${if p.is_draft { " · draft" } else { "" }}"
+            kind_row(p.title, sub, if p.is_draft { "PR · draft" } else { "PR" }, .PullRequest)
+        }
+        .Issue { at } => {
+            let i = l.issues[at]
+            kind_row(i.title, "${i.repo}#${i.number}${author(i.author)}", "Issue", .Issue)
+        }
+    }
+}
+
+priv fn kind_row(title: str, subtitle: str, badge: str, mark: Mark) -> Row {
+    Row { title: title.clone(), subtitle: subtitle.clone(), badge: badge.clone(), mark, icon: .Kind(mark) }
+}
+
+priv fn container_row(c: live.Container, mode: str, badge: str, mark: Mark) -> Row {
+    kind_row("${c.name} · $mode", "${c.image} · ${c.status}${after_dot(c.ports)}", badge, mark)
+}
+
+priv fn author(name: str) -> str { if name.is_empty() { "" } else { " · @$name" } }
+
+priv fn file_facts(f: live.FileEntry, now_ms: u64) -> str { "${size_text(f.size)} · ${age(f.modified_at, now_ms)}" }
+
+priv fn file_row(f: live.FileEntry, now_ms: u64) -> Row {
+    let badge = if f.is_dir { "Folder" } else if f.is_image { "Image" } else if f.ext.is_empty() { "File" } else { std.text.upper(f.ext) }
+    let mark: Mark = if f.is_dir { .Folder } else if f.is_image { .Image } else if std.text.lower(f.ext) == "pdf" { .Pdf } else { .File }
+    let icon: Icon = match mark {
+        .Folder => .Folder,
+        .Image => .Picture(f.path.clone()),
+        _ => .File(f.path.clone()),
+    }
+    Row { icon, ..kind_row(f.name, "${f.parent} · ${file_facts(f, now_ms)}", badge, mark) }
+}

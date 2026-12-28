@@ -1,0 +1,93 @@
+namespace launcher
+
+/// A key as the keyboard gives it: `c` is a capital with Shift or Caps Lock.
+@derive(Copy, Eq)
+pub enum Key { Down, Up, Enter, Escape, Backspace, Delete, Char { c: std.text.Char } }
+
+@derive(Copy)
+pub struct Mods { pub ctrl: bool = false, pub opt: bool = false, pub cmd: bool = false, pub shift: bool = false }
+
+/// What happened. A `number` is the one of the request it answers.
+pub enum Input {
+    Opened { session: str, clipboard: bool }
+    PreferencesOpened
+    Hidden
+    /// The search field's text changed; editing keys stay with the field.
+    Query { text: str }
+    /// Only for the views `Palette` and `Placeholder`.
+    Key { key: Key, mods: Mods }
+    Clicked { row: u64 }
+    /// The pointer itself moved onto a row; a list that moves under a still pointer selects nothing.
+    Pointed { row: u64 }
+    RightClicked { row: u64 }
+    MenuCopyPath
+    MenuClosed
+    ChipClosed
+    ErrorClosed
+    /// The text for the placeholder the view asks for.
+    Answered { text: str }
+    Back
+    /// The form has saved its item.
+    Saved
+    Tick
+
+    Lists { number: u64, snippets: Vec<store.Snippet>, quicklinks: Vec<store.Quicklink>, apps: Vec<App>, settings: Settings }
+    Usage { number: u64, scores: Map<str, f32> }
+    Clipboard { number: u64, entries: Vec<store.ClipboardEntry> }
+    Files { number: u64, files: Vec<live.FileEntry> }
+    Skills { number: u64, skills: Vec<store.Skill> }
+    Agents { number: u64, agents: Vec<live.Agent> }
+    Servers { number: u64, servers: Vec<live.ViteServer> }
+    Containers { number: u64, containers: Vec<live.Container> }
+    PullRequests { number: u64, pull_requests: Vec<live.PullRequest> }
+    Issues { number: u64, issues: Vec<live.Issue> }
+    Done { number: u64 }
+    Declined { number: u64 }
+    UpToDate { number: u64, version: str }
+    Failed { number: u64, why: str }
+}
+
+/// What the app must do, in order. A request with a `number` wants an answer that carries it.
+pub enum Request {
+    LoadLists { number: u64 }
+    /// `rank.Model.scores` for now.
+    LoadUsage { number: u64 }
+    LoadClipboard { number: u64 }
+    SearchFiles { number: u64, search: live.FileSearch }
+    /// Newest first; answered with `Files`.
+    LoadScreenshots { number: u64, limit: u64 }
+    LoadSkills { number: u64 }
+    LoadAgents { number: u64 }
+    LoadServers { number: u64 }
+    LoadContainers { number: u64 }
+    LoadPullRequests { number: u64 }
+    SearchIssues { number: u64, query: str }
+    LoadAssignedIssues { number: u64 }
+
+    Hide
+    RunApp { number: u64, path: str }
+    ActivateAgent { number: u64, terminal: live.Terminal, tty: str }
+    OpenShell { number: u64, container: str }
+    OpenLogs { number: u64, container: str }
+    OpenUrl { number: u64, url: str }
+    OpenQuicklink { number: u64, url: str, open_in: store.OpenIn }
+    OpenPane { number: u64, url: str }
+    OpenFile { number: u64, path: str }
+    RevealFile { number: u64, path: str }
+    /// A `private` text must stay out of the clipboard history.
+    CopyText { number: u64, text: str, private: bool }
+    CopyImage { number: u64, path: str }
+    CopySkill { number: u64, path: str }
+    /// Types ⌘V into the app that is in front once the panel is hidden.
+    Paste
+    /// Answered with `Done` for yes and `Declined` for no.
+    Confirm { number: u64, title: str, message: str }
+    System { number: u64, action: live.SystemAction }
+    DeleteSnippet { number: u64, id: str }
+    DeleteQuicklink { number: u64, id: str }
+    DeleteClipboard { number: u64, id: str }
+    /// Answered with `UpToDate`, or with `Done` when the app shows an update.
+    CheckUpdates { number: u64 }
+    Record { event: store.Event }
+    SaveRecents
+}
