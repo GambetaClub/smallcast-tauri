@@ -9,6 +9,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const { window } = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/" });
 globalThis.window = window;
 globalThis.document = window.document;
+window.Element.prototype.scrollIntoView = () => {};
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const React = require("react");
 const { createRoot } = require("react-dom/client");
@@ -18,7 +19,7 @@ const original = new Function(
 );
 
 // The commands whose Rust side hides the window before it does its work.
-const rust = read("../../../../desktop/src-tauri/src/commands.rs").split("#[tauri::command]").slice(1);
+const rust = read("../../../../desktop/src-tauri/src/commands.rs").split("#[tauri::command]").slice(1).map((f) => f.slice(0, f.indexOf("\n}\n")));
 export const HIDES = new Set(
   rust.filter((f) => /\.hide\(\)|run_system\(|hide_and_paste\(|actions::execute_quicklink\(/.test(f)).map((f) => /fn (\w+)/.exec(f)[1]),
 );
@@ -49,6 +50,7 @@ Array.prototype.sort = function (compare) {
 };
 
 const text = (node) => node?.textContent ?? "";
+const fiberOf = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactFiber$"))];
 const all = (root, selector) => [...root.querySelectorAll(selector)];
 
 export class Old {
@@ -87,6 +89,9 @@ export class Old {
   async mount() {
     this.root = createRoot(document.getElementById("root"));
     await this.act(() => this.root.render(React.createElement(this.App)));
+    let fiber = fiberOf(document.querySelector(".palette"));
+    while (!fiber.memoizedProps?.refresh) fiber = fiber.return;
+    this.refresh = fiber.memoizedProps.refresh;
   }
 
   async unmount() {
@@ -96,10 +101,7 @@ export class Old {
 
   act(work) {
     return React.act(async () => {
-      this.acting = true;
-      const wait = work();
-      this.acting = false;
-      await wait;
+      await work();
     });
   }
 
@@ -110,7 +112,7 @@ export class Old {
     }
     if (command === "plugin:event|unlisten") return Promise.resolve();
     if (command === "get_app_icon" || command === "file_thumbnail") return Promise.resolve(`${command}:${args.path}`);
-    return new Promise((resolve, reject) => this.record({ command, args, resolve, reject, direct: this.acting }));
+    return new Promise((resolve, reject) => this.record({ command, args, resolve, reject, direct: /[ .](execute|handleKey) [[(]/.test(new Error().stack) }));
   }
 
   emit(event) {
@@ -152,20 +154,12 @@ export class Old {
 
   async point(row) {
     await this.mouse("mousemove", this.rowAt(row));
-    await this.mouse("mouseout", document.body, { relatedTarget: this.rowAt(row) });
+    await this.mouse("mouseover", this.rowAt(row));
   }
 
   async click(target) {
     await this.mouse("mousedown", target);
     await this.mouse("click", target);
-  }
-
-  // A list_palette the app did not ask for, made with its own refresh function.
-  refresh() {
-    const node = document.querySelector(".palette");
-    let fiber = node[Object.keys(node).find((key) => key.startsWith("__reactFiber$"))];
-    while (!fiber.memoizedProps?.refresh) fiber = fiber.return;
-    return this.act(() => void fiber.memoizedProps.refresh());
   }
 
   recents() {
@@ -216,6 +210,7 @@ export class Old {
       error,
       query: this.field.value,
       rows: rows.map((r) => this.row(r)),
+      keys: rows.map((r) => fiberOf(r).return.key ?? fiberOf(r).return.return.key),
       selected: rows.findIndex((r) => r.classList.contains("active")),
       label: text(document.querySelector(".filter-chip")).replace(" ✕", ""),
       placeholder: this.field.placeholder,

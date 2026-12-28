@@ -170,6 +170,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
         .ErrorClosed => l.clear_error(),
         .Answered { text } => l.answer(move text, mut out),
         .Back => {
+            l.asked.back = 0
             l.view = .Palette
             l.reset(now_ms, mut out)
         }
@@ -182,7 +183,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
             l.asked.lists_shown = number
             let kept = l.kept()
             l.replace(move snippets, move quicklinks, move apps, settings)
-            l.show(kept, now_ms)
+            if l.shows_lists() { l.show(kept, now_ms) }
             if settings.recommend {
                 l.asked.usage = l.number()
                 out.push(.LoadUsage(l.asked.usage))
@@ -196,7 +197,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
             let kept = l.kept()
             l.usage = scores
             l.ranking += 1
-            l.show(kept, now_ms)
+            if l.shows_lists() { l.show(kept, now_ms) }
         }
         .Clipboard { number, entries } => if number == l.asked.clipboard {
             let kept = l.kept()
@@ -436,6 +437,8 @@ priv fn same<T>(a: Vec<T>, b: Vec<T>, eq: (T, T) -> bool) -> bool {
     for i in 0..a.len() { if !eq(a[i], b[i]) { return false } }
     true
 }
+
+fn Launcher.shows_lists(l: Launcher) -> bool { l.mode is .All | .Snippets | .Quicklinks }
 
 fn Launcher.select(mut l: Launcher, row: u64) {
     l.selected = row

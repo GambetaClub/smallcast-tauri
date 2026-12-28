@@ -15,9 +15,13 @@ function sameMark(mark, drawing) {
   drawings.set(mark, drawing);
 }
 
-export function sameRow(old, ours) {
+// The original writes an age when it draws the row and leaves it until the row changes.
+export const ageless = (text) => text.replace(/\d+[smhd] ago$/, "some time ago");
+
+export function sameRow(old, ours, exact = true) {
   const [title, subtitle, badge, keyword, mark, [icon, of]] = ours;
-  same("row", [whole(old.title), old.subtitle, old.badge, old.keyword], [title, subtitle, badge, keyword]);
+  const time = exact ? (text) => text : ageless;
+  same("row", [whole(old.title), time(old.subtitle), old.badge, old.keyword], [title, time(subtitle), badge, keyword]);
   sameMark(mark, old.mark);
   const [kind, ...rest] = old.icon;
   if (kind === "app" || kind === "picture") same("icon", [kind, rest[0]], [icon, of]);
