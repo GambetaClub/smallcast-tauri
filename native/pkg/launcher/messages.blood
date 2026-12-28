@@ -43,6 +43,8 @@ pub enum Input {
     Declined { number: u64 }
     UpToDate { number: u64, version: str }
     Failed { number: u64, why: str }
+    /// Something the user must know that answers no request.
+    Notice { text: str }
 }
 
 /// What the app must do, in order. A request with a `number` wants an answer that carries it.

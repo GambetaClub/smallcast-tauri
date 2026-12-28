@@ -20,6 +20,7 @@ priv const ISSUES_WAIT_MS: u64 = 350
 priv const EMPTY_WAIT_MS: u64 = 600
 priv const DELETE_WAIT_MS: u64 = 4000
 priv const ERROR_MS: u64 = 6000
+priv const NOTICE_MS: u64 = 20_000
 priv const MAX_FILES: u64 = 80
 priv const SCREENSHOTS: u64 = 50
 
@@ -76,6 +77,7 @@ pub struct Launcher {
     priv asking: Option<Asking> = .None
     priv message_until: Option<u64> = .None
     priv error_until: Option<u64> = .None
+    priv error_ms: u64 = 0
     priv error_unseen: bool = false
     priv issues_at: Option<u64> = .None
     priv paste_at: Option<u64> = .None
@@ -253,6 +255,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
             l.index(.Issues, [Item.Issue(i) for i in 0..l.lists.issues.len()])
             l.show(kept, now_ms)
         }
+        .Notice { text } => l.complain(if l.error.is_empty() { text } else { "${l.error}\n$text" }, NOTICE_MS, now_ms)
         .Done { number } => if l.take_running(number) is .Some(run) { l.succeed(move run, now_ms, mut out) }
         .Declined { number } => if l.take_running(number) is .Some(run) { l.finish(move run, .Cancelled, now_ms, mut out) }
         .UpToDate { number, version } => if l.take_running(number) is .Some(run) {
@@ -280,7 +283,7 @@ fn Launcher.open(mut l: Launcher, move view: View, now_ms: u64, mut out: Vec<Req
     l.asked.back = 0
     if view is .Palette && l.view is .Palette { l.reset(now_ms, mut out) } else { l.change_view(move view, now_ms, mut out) }
     // An action hides the panel first, so its failure can only be read the next time.
-    if l.error_unseen { l.show_error(l.error.clone(), now_ms) } else { l.clear_error() }
+    if l.error_unseen { l.complain(l.error.clone(), l.error_ms, now_ms) } else { l.clear_error() }
     l.load_lists(mut out)
 }
 
@@ -506,9 +509,12 @@ fn Launcher.say(mut l: Launcher, text: str, ms: u64, now_ms: u64) {
     l.message_until = .Some(now_ms + ms)
 }
 
-fn Launcher.show_error(mut l: Launcher, why: str, now_ms: u64) {
+fn Launcher.show_error(mut l: Launcher, why: str, now_ms: u64) { l.complain(why, ERROR_MS, now_ms) }
+
+priv fn Launcher.complain(mut l: Launcher, why: str, ms: u64, now_ms: u64) {
     l.error = why.clone()
-    l.error_until = .Some(now_ms + ERROR_MS)
+    l.error_ms = ms
+    l.error_until = .Some(now_ms + ms)
     l.error_unseen = !l.visible
 }
 
