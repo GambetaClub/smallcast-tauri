@@ -1,0 +1,46 @@
+# Part of check.sh. The first starts beside a made-up old app: its data is copied once, and a copy that fails is tried again.
+check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; failed=1; fi; }
+run() { hidden "$old_home" start "$1" || failed=1; }
+sum() { (cd "$1" && find . ! -name lock -exec stat -f '%N %p %m %z' {} + | sort && find . -type f ! -name lock -exec shasum {} + | sort); }
+utf16() { printf %s "$1" | iconv -f UTF-8 -t UTF-16LE | xxd -p | tr -d '\n'; }
+
+prepare() {
+  old_home=$home/starts/$1
+  old="$old_home/Library/Application Support/smallcast" new="$old_home/Library/Application Support/smallcast-blood"
+  web="$old_home/Library/WebKit/com.smallcast.app/WebsiteData/Default/a/a/LocalStorage"
+  mkdir -p "$old/workspaces/default" "$new" "$web"
+  touch "$new/lock"
+  at='"created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z"'
+  echo '{"active_workspace":"default","workspaces":[{"id":"default","name":"Default"}]}' > "$old/config.json"
+  echo "[{\"id\":\"o1\",\"name\":\"Old reply\",\"text\":\"an old body\",$at}]" > "$old/workspaces/default/snippets.json"
+  echo "[{\"id\":\"o2\",\"name\":\"Old docs\",\"url\":\"https://example.com/old\",\"open_in\":\"default_browser\",$at}]" > "$old/workspaces/default/quicklinks.json"
+  sqlite3 "$web/localstorage.sqlite3" "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB NOT NULL ON CONFLICT FAIL);
+    INSERT INTO ItemTable VALUES ('smallcast.recents', x'$(utf16 '{"quicklink:o2":1767323045000}')');"
+}
+
+prepare whole
+before=$(sum "$old")
+chmod 000 "$old"
+run unreadable
+chmod 755 "$old"
+check "unreadable: nothing was saved" '[ "$(ls -A "$new")" = lock ]'
+chmod 500 "$new"
+run unwritable
+chmod 755 "$new"
+check "unwritable: nothing was saved" '[ "$(ls -A "$new")" = lock ]'
+run copied
+check "the old folder is as it was, byte for byte" '[ "$(sum "$old")" = "$before" ]'
+sed -i '' 's/Old reply/Changed later/' "$old/workspaces/default/snippets.json"
+before=$(sum "$old")
+run copied
+check "the old folder is as it was after the second start" '[ "$(sum "$old")" = "$before" ]'
+echo '{"active' > "$new/config.json"
+echo '[{"id' > "$new/clipboard.json"
+run damaged
+check "the damaged files are kept" '[ "$(cat "$new/config.json.damaged-1" "$new/clipboard.json.damaged-1" | tr -d "\n")" = "{\"active[{\"id" ]'
+run quiet
+
+prepare partly
+echo '[{"id' > "$old/workspaces/default/snippets.json"
+run partly
+run quiet

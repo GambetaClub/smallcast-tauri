@@ -82,19 +82,24 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.path.join(home, "Library/Application Support/smallcast-blood")
         let board = own_board()
-        let rig = Rig { panel: smallcast.Panel.create(smallcast.load_recents(folder), smallcast.load_zoom(folder), board), home: home.clone() }
+        let start = smallcast.bring_over(folder, home)
+        let rig = Rig { panel: smallcast.Panel.create(start, board), home: home.clone() }
         if !rig.panel.take_shortcut() {
             std.sys.Stdio.eprintln("FAIL  Control+Option+Space is taken")
             rig.failed += 1
         }
         let host = rig.panel.window.host_handle()
         let measuring = std.os.args().contains("measure")
-        if !measuring { system_functions(mut rig, board) }
+        let args = std.os.args()
+        let start_of: Option<str> = if args.len() == 2 && args[0] == "start" { .Some(args[1].clone()) } else { .None }
+        if start_of is .Some(_) { board.watch(host) } else if !measuring { system_functions(mut rig, board) }
         let desk = smallcast.Desk.new(home, host, board)
         scope {
-            let workers = fork { smallcast.work(desk, folder) }
+            let workers = fork { smallcast.work(desk, start.folder) }
             rig.panel.begin(desk)
-            if measuring {
+            if start_of is .Some(what) {
+                starts(mut rig, desk, board, what)
+            } else if measuring {
                 measure(mut rig, desk, board)
                 measure_system(mut rig)
             } else {
@@ -109,7 +114,7 @@ pub fn main() -> u8 {
             let took = (std.sys.Clock.now() - began) / 1_000_000
             note(mut rig, took < 500, "the workers end at once, also with a program that hangs ($took ms)")
         }
-        if !measuring { afterwards(mut rig, folder) }
+        if !measuring && start_of.is_none() { afterwards(mut rig, folder) }
         smallcast.Desk.release(move desk)
         rig.panel.window.close()
         Mac.release_board()

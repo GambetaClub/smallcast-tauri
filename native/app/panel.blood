@@ -29,11 +29,13 @@ pub struct Panel {
     log: Vec<store.Event> = []
 }
 
-pub fn Panel.create(move recents: rank.Recents, zoom: f64, board: Pasteboard) -> Panel needs { Front } {
+pub fn Panel.create(start: Start, board: Pasteboard) -> Panel needs { Front, std.sys.Fs } {
     NativeSys.make_app()
     let requests: Vec<launcher.Request> = []
     let now = now_ms()
+    let (recents, zoom): (rank.Recents, f64) = if start.folder is .Some(folder) { (load_recents(folder), load_zoom(folder)) } else { (rank.Recents { items: [] }, 1.0) }
     let palette = Palette { launcher: launcher.Launcher.new(new_session(), move recents, now, mut requests), now, zoom }
+    if !start.notice.is_empty() { palette.wishes.push(.Step(.Notice(start.notice.clone()))) }
     let p = Panel {
         window: ui.Window.open(look.WIDTH, look.HEIGHT, "smallcast blood", .Dark, .FloatingPanel { start_hidden: true })
         scene: ui.Scene.open<Msg>(128, look.WIDTH, look.HEIGHT)

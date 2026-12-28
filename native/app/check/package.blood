@@ -2,7 +2,7 @@ Package {
     name: "smallcast.check"
     entry: "smallcast.check.main"
     deps: [
-        Dep { name: "smallcast", allow_ffi: true }
+        Dep { name: "smallcast", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "launcher", source: .Path { path: "../../pkg/launcher" }, allow_ffi: true }
         Dep { name: "rank", source: .Path { path: "../../pkg/rank" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

@@ -1,0 +1,40 @@
+namespace smallcast.check
+
+/// One start of the app, in a home folder that `starts.sh` has prepared for `what`.
+priv fn starts(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard, what: str) needs { App, std.sys.Host } {
+    r.expect(desk, "$what: the lists are loaded") { p => p.palette.launcher.lists.apps.len() > 0 }
+    settle(mut r, desk, 100)
+    open(mut r, desk)
+    settle(mut r, desk, 100)
+    let error = r.panel.palette.launcher.error.clone()
+    match what {
+        "copied" => {
+            note(mut r, error.is_empty(), "copied: no notice: \"$error\"")
+            r.expect(desk, "copied: the recent item of the old app is the first row") { p => title_of(p, 0) == "Old docs" }
+            finds_old_data(mut r, desk, what)
+        }
+        "partly" => note(mut r, error.starts_with("Not everything came over") && error.contains("snippets.json"), "partly: one notice names what is missing: \"$error\"")
+        "quiet" => note(mut r, error.is_empty(), "quiet: no notice again: \"$error\"")
+        "damaged" => {
+            note(mut r, error.starts_with("config.json could not be read"), "damaged: a notice names the config: \"$error\"")
+            enter(mut r, desk, "clipboard history", "Show Clipboard History")
+            r.expect(desk, "damaged: the clipboard list adds its own") { p => p.palette.launcher.error.contains("\nclipboard.json could not be read") }
+        }
+        _ => {
+            note(mut r, error.contains("could not be copied") && error.contains("tries again"), "$what: a notice says so: \"$error\"")
+            note(mut r, find_row(r.panel, "Old reply").is_none(), "$what: no old snippet is shown")
+            let _ = other(["copy", board.name.clone(), "copied while nothing may be saved"])
+            Keys.press(24, COMMAND, '=')
+            r.expect(desk, "$what: the panel works") { p => p.palette.zoom > 1.0 }
+            settle(mut r, desk, 300)
+        }
+    }
+    close(mut r, desk)
+}
+
+priv fn finds_old_data(mut r: Rig, desk: smallcast.Desk, what: str) needs { App } {
+    typed("old")
+    r.expect(desk, "$what: the old snippet and quicklink are found") { p => find_row(p, "Old reply").is_some() && find_row(p, "Old docs").is_some() }
+    tap(ESCAPE)
+    r.expect(desk, "$what: Escape empties the field") { p => p.palette.query.value.is_empty() }
+}

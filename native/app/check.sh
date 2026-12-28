@@ -35,4 +35,11 @@ case $said in
 esac
 sh check/home.sh "$home" "$build/pictures" "$build/bin"
 # Without /usr/bin in PATH the real osascript, open and pmset cannot be reached, whatever goes wrong.
-"$build/hidden-proof" /usr/bin/env HOME="$home" PATH="$build/bin:/bin" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
+hidden() {
+  its_home=$1; shift
+  "$build/hidden-proof" /usr/bin/env HOME="$its_home" PATH="$build/bin:/bin" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
+}
+failed=0
+hidden "$home" "$@" || failed=1
+[ $# -gt 0 ] || . check/starts.sh
+exit $failed

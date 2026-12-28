@@ -3,9 +3,9 @@ namespace smallcast
 const IDLE_MS: u64 = 60_000
 
 priv fn run(home: str, folder: str) needs { Front, Work, std.sys.Stdio, std.tasks.Tasks } {
-    // The one place for `migrate.copy_once(old_folder, folder, home)`: before anything reads the folder.
+    let start = bring_over(folder, home)
     let board = Pasteboard {}
-    let panel = Panel.create(load_recents(folder), load_zoom(folder), board)
+    let panel = Panel.create(start, board)
     if !panel.take_shortcut() { std.sys.Stdio.eprintln("smallcast blood: another app holds Control+Option+Space") }
     if !take_clipboard_shortcut(mut panel.window) { std.sys.Stdio.eprintln("smallcast blood: another app holds Control+Option+V") }
     NativeSys.add_status_item()
@@ -13,7 +13,7 @@ priv fn run(home: str, folder: str) needs { Front, Work, std.sys.Stdio, std.task
     board.watch(host)
     let desk = Desk.new(home, host, board)
     scope {
-        let workers = fork { work(desk, folder) }
+        let workers = fork { work(desk, start.folder) }
         panel.begin(desk)
         while panel.turn(desk, IDLE_MS) {}
         desk.close()

@@ -28,12 +28,13 @@ priv struct Keeper {
     trained_ms: u64 = 0
 }
 
-pub fn keep(desk: Desk, folder: str) needs { Files, rank.Libm, NativeSys, std.sys.Stdio } {
+pub fn keep(desk: Desk, data: Option<str>) needs { Files, rank.Libm, NativeSys, std.sys.Stdio } {
+    let .Some(folder) = data else { return keep_nothing(desk) }
     let k = Keeper { folder: folder.clone(), home: desk.home.clone() }
     while (try desk.chores.recv()) is .Ok(chore) {
         match move chore {
             .Ask { request } => desk.reply(.Step(k.answer(request, desk)))
-            other => try { k.write(move other)? } catch {
+            other => try { k.write(desk, move other)? } catch {
                 store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast blood: $path: $why")
                 std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast blood: $path: $kind")
                 std.os.Errno { .. } => std.sys.Stdio.eprintln("smallcast blood: no random number for a new entry")
@@ -42,15 +43,35 @@ pub fn keep(desk: Desk, folder: str) needs { Files, rank.Libm, NativeSys, std.sy
     }
 }
 
-priv fn Keeper.write(mut k: Keeper, move chore: Chore) needs { Files, rank.Libm } fails { std.sys.IoError, std.os.Errno, store.Corrupt } {
+/// Answers without a data folder: the lists of the user's own data are empty, and nothing is written.
+priv fn keep_nothing(desk: Desk) needs { std.sys.Fs, NativeSys } {
+    while (try desk.chores.recv()) is .Ok(chore) {
+        if chore is .Ask(request) {
+            desk.reply(.Step(match request {
+                .LoadLists { number } => .Lists { number, snippets: [], quicklinks: [], apps: installed_apps(desk.home), settings: launcher.Settings {} }
+                .LoadUsage { number } => .Usage { number, scores: Map.new<str, f32>() }
+                .LoadClipboard { number } => .Clipboard { number, entries: [] }
+                other => .Done(number_of(other))
+            }))
+        }
+    }
+}
+
+priv fn report(desk: Desk, damaged: Option<store.Damaged>) needs { NativeSys } {
+    if damaged is .Some(d) {
+        desk.reply(.Step(.Notice("${file_name(d.path)} could not be read (${d.why}), so it starts empty. The old file is kept as ${file_name(d.kept_as)}.")))
+    }
+}
+
+priv fn Keeper.write(mut k: Keeper, desk: Desk, move chore: Chore) needs { Files, NativeSys, rank.Libm } fails { std.sys.IoError, std.os.Errno, store.Corrupt } {
     match move chore {
         .Copied { text } => {
-            let c = k.take_clipboard()?
+            let c = k.take_clipboard(desk)?
             c.record(text)?
             k.clipboard = .Some(c)
         }
         .Own { text } => {
-            let c = k.take_clipboard()?
+            let c = k.take_clipboard(desk)?
             c.suppress_next(text)
             k.clipboard = .Some(c)
         }
@@ -65,11 +86,14 @@ priv fn Keeper.write(mut k: Keeper, move chore: Chore) needs { Files, rank.Libm 
 }
 
 // Not put back after a failure, so the next use opens the file anew.
-priv fn Keeper.take_clipboard(mut k: Keeper) -> store.Clipboard needs { std.sys.Fs } fails { std.sys.IoError, store.Corrupt } {
-    if std.mem.take(mut k.clipboard) is .Some(c) { c } else { store.open_clipboard(k.folder)? }
+priv fn Keeper.take_clipboard(mut k: Keeper, desk: Desk) -> store.Clipboard needs { std.sys.Fs, NativeSys } fails { std.sys.IoError } {
+    if std.mem.take(mut k.clipboard) is .Some(c) { return c }
+    let c = store.open_clipboard(k.folder)?
+    report(desk, c.damaged)
+    c
 }
 
-priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, rank.Libm } {
+priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, NativeSys, rank.Libm } {
     try { k.serve(request, desk)? } catch {
         store.Corrupt { path, why } => .Failed { number: number_of(request), why: "$path: $why" }
         store.Missing { .. } => .Failed { number: number_of(request), why: "it is already gone" }
@@ -77,24 +101,28 @@ priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> l
     }
 }
 
-priv fn Keeper.serve(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, rank.Libm } fails { std.sys.IoError, store.Corrupt, store.Missing } {
+priv fn Keeper.serve(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, NativeSys, rank.Libm } fails { std.sys.IoError, store.Corrupt, store.Missing } {
     match request {
         .LoadUsage { number } => return .Usage { number, scores: k.model().scores(now_ms()) }
         .LoadClipboard { number } => {
-            let c = k.take_clipboard()?
+            let c = k.take_clipboard(desk)?
             let entries = c.entries()?
             k.clipboard = .Some(c)
             return .Clipboard { number, entries }
         }
         .DeleteClipboard { number, id } => {
-            let c = k.take_clipboard()?
+            let c = k.take_clipboard(desk)?
             c.delete(id)?
             k.clipboard = .Some(c)
             return .Done(number)
         }
         _ => ()
     }
-    if k.store is .None { k.store = .Some(store.open(k.folder, k.home)?) }
+    if k.store is .None {
+        let s = store.open(k.folder, k.home)?
+        report(desk, s.damaged)
+        k.store = .Some(s)
+    }
     let .Some(s) = k.store else { return .Tick }
     match request {
         .LoadLists { number } => {
@@ -125,5 +153,5 @@ priv fn Keeper.train(mut k: Keeper) needs { Files, rank.Libm } fails { std.sys.I
     k.trained_ms = now
     let log = std.sys.Fs.read_text(store.events_path(k.folder)) ?? ""
     if log.lines().len() < k.model().train_examples + TRAIN_AFTER { return }
-    save(std.path.join(k.folder, MODEL), rank.Model.train(log, now).to_json())?
+    store.replace(std.path.join(k.folder, MODEL), std.bytes.of_str(rank.Model.train(log, now).to_json()))?
 }

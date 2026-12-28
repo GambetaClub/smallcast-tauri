@@ -14,8 +14,6 @@ priv fn pill(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, pad: ui.Ins
     v.row(key, ui.Box { w, align: .Center, pad, style: v.style(back) }) { mut v => v.text_box("text", text, w, .Hug, ink) }
 }
 
-priv fn mix(c: look.Colors, ink: ui.Color, strength: f32) -> ui.Color { ui.Color.over_srgb(c.back, ink, strength) }
-
 priv fn hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
 pub fn draw(p: Palette, mut v: ui.View<Msg>) {
@@ -76,7 +74,7 @@ priv fn draw_search(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
         if !p.label.is_empty() {
             let chip = v.style(ui.Style {
                 font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(c.accent), corners: .Capsule, pad: ui.Insets.xy(10.0, 2.0)
-                bg: .Some(mix(c, c.accent, 0.10)), hover_bg: .Some(mix(c, c.accent, 0.16)), border_w: 1.0, border: .Some(mix(c, c.accent, 0.30))
+                bg: .Some(c.tint(c.accent, 0.10)), hover_bg: .Some(c.tint(c.accent, 0.16)), border_w: 1.0, border: .Some(c.tint(c.accent, 0.30))
             })
             v.button_box("chip", "${p.label}  ✕", .Hug, .Hug, chip, .CloseChip)
         }
@@ -270,7 +268,7 @@ priv fn draw_large(p: Palette, mut v: ui.View<Msg>, c: look.Colors, path: str, n
 priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     let l = p.launcher
     if !l.message.is_empty() {
-        let back = ui.Style { bg: .Some(c.back), corners: .Capsule, border_w: 1.0, border: .Some(mix(c, c.accent, 0.30)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.2 }
+        let back = ui.Style { bg: .Some(c.back), corners: .Capsule, border_w: 1.0, border: .Some(c.tint(c.accent, 0.30)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.2 }
         let ink = look.text_style(mut v, 13.0, ui.FACE_REGULAR, c.accent)
         v.col("message", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 48.0 } }) { mut v =>
             pill(mut v, "pill", "✓ ${l.message}", .Hug, ui.Insets.xy(18.0, 10.0), back, ink)
@@ -278,7 +276,7 @@ priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     }
     if l.pending_delete.is_some() {
         let back = ui.Style {
-            bg: .Some(mix(c, c.danger, 0.10)), radius: 8.0, border_w: 1.0, border: .Some(mix(c, c.danger, 0.45)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.15
+            bg: .Some(c.tint(c.danger, 0.10)), radius: 8.0, border_w: 1.0, border: .Some(c.tint(c.danger, 0.45)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.15
         }
         let ink = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(c.danger_ink) })
         v.col("delete", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 42.0 } }) { mut v =>
@@ -287,7 +285,7 @@ priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     }
     if !l.error.is_empty() {
         let banner = v.style(ui.Style {
-            bg: .Some(c.danger_back), radius: 10.0, border_w: 1.0, border: .Some(mix(c, c.danger, 0.45)), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.15
+            bg: .Some(c.danger_back), radius: 10.0, border_w: 1.0, border: .Some(c.tint(c.danger, 0.45)), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.15
         })
         let text = look.text_style(mut v, 12.0, ui.FACE_REGULAR, c.danger_ink)
         let close = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c.danger_ink), bg: .Some(ui.Color.clear()), opacity: 0.65, hover_opacity: .Some(1.0), pad: ui.Insets.xy(4.0, 2.0) })
