@@ -588,6 +588,20 @@ def big_output(s):
     check(len(s.same({"op": "docker"})) == 200_000, "rows lost")
 
 
+def endless_output(s):
+    for program, op in ("gh", {"op": "assigned"}), ("docker", {"op": "docker"}):
+        s.reply([program, "--version"], "2")
+        s.reply([program], forever=True)
+        got = s.run(BLOOD, op)
+        check(got == [] or got["error"].endswith("printed more than 16 MB"), f"{got}")
+        check(s.took < GRACE and not s.alive(), f"{program}: took {s.took:.1f}s, left {s.alive()}")
+
+
+def closed_output(s):
+    s.reply(["docker"], '{"ID":"a"}\n', close_out=True, noise=300_000)
+    check(len(s.same({"op": "docker"})) == 1 and s.took < GRACE, f"took {s.took:.1f}s")
+
+
 def closed_early(s):
     s.reply(["docker"], '{"ID":"a"}', sleep_ms=300)
     s.same({"op": "docker"})
@@ -708,7 +722,7 @@ HANGS = [hangs(p, side) for p in OPS for side in (RUST, BLOOD)] + [
 ]
 SPECIAL = [
     big_output, closed_early, cut_names, sealed_volume, locale, empty_query, similar_home, nested_folders, hostile_tty, hostile_targets,
-    every_pane, open_fails, absurd_numbers, nothing_installed,
+    every_pane, open_fails, absurd_numbers, nothing_installed, endless_output, closed_output,
 ]
 
 

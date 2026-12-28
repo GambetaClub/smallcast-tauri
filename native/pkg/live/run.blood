@@ -7,6 +7,13 @@ pub struct Action { pub program: str, pub args: Vec<str>, pub seconds: u64 }
 
 pub struct Failed { pub why: str }
 
+// All of `out` and `err` together. The largest real answer, 5000 files from fsearch, is about 1 MB.
+priv const MAX_OUTPUT: u64 = 16 << 20
+priv const READ_SLICE: u64 = 5_000_000
+priv const FIRST_NAP: u64 = 50_000
+
+priv struct Output { out: std.bytes.Bytes, err: std.bytes.Bytes }
+
 pub struct Ran { pub exit: std.sys.Exit, pub out: std.bytes.Bytes, pub err: std.bytes.Bytes }
 
 /// Tries the actions in order until one succeeds.
@@ -59,39 +66,47 @@ priv fn run(cmd: std.sys.Command, seconds: u64) -> Ran needs { Programs } fails 
     }) catch { e => fail Failed { why: "$e" } }
     let pid = child.pid()
     let deadline = std.sys.Clock.now() + seconds * 1_000_000_000
-    let out = std.bytes.Bytes.new()
-    let gone = std.sync.Atomic.new(false)
-    let in_time = false
-    scope {
-        let over = std.tasks.scope_token()
-        // `IoChild` looks for an exit every 10 ms; this returns with it, and cancelling wakes the read below.
-        let waiter = fork {
-            let _ = try std.sys.wait_no_reap(std.sys.P_PID, pid.to_i32(), false)
-            gone.store(true, .Release)
-            over.cancel()
+    let got = Output { out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
+    let out_open = true
+    let err_open = true
+    let exited = false
+    let nap = FIRST_NAP
+    while !exited && got.fits() && left(deadline) > 0 {
+        // A read of one pipe also buffers the other, so a short wait is what bounds the memory.
+        let wait = std.num.min(left(deadline), READ_SLICE)
+        if out_open { out_open = is_open(try child.read_stdout_within(mut got.out, wait)) }
+        if err_open { err_open = is_open(try child.read_stderr_within(mut got.err, if out_open { 0 } else { wait })) }
+        if !out_open && !err_open {
+            std.tasks.sleep(std.time.nanos(nap)) ?? ()
+            nap = std.num.min(nap * 2, READ_SLICE)
         }
-        while (child.read_stdout_within(mut out, left(deadline)) catch { _ => 0 }) > 0 {}
-        if !over.is_cancelled() { let _ = over.wait_timeout(left(deadline)) }
-        in_time = gone.load(.Acquire)
-        if !in_time { std.sys.Process.kill(pid.to_u64(), std.sys.SIGKILL) ?? () }
-        std.tasks.Task.join_ok(move waiter)
+        exited = !((try std.sys.wait_no_reap(std.sys.P_PID, pid.to_i32(), true)) is .Ok(.None))
     }
-    let ran = try collect(mut child, move out)
+    let exit = try collect(mut child, mut got)
     // `abort` would also kill what a finished program left running on purpose.
-    if in_time { let _ = try child.wait() } else { child.abort() }
-    if !in_time { fail Failed { why: "${cmd.program}: timed out after ${seconds}s" } }
-    match move ran {
-        .Ok(r) => r,
+    if exited && got.fits() { let _ = try child.wait() } else { child.abort() }
+    if !got.fits() { fail Failed { why: "${cmd.program}: printed more than ${MAX_OUTPUT >> 20} MB" } }
+    if !exited { fail Failed { why: "${cmd.program}: timed out after ${seconds}s" } }
+    match exit {
+        .Ok(e) => Ran { exit: e, out: got.out, err: got.err },
         .Err(e) => fail Failed { why: "$e" },
     }
 }
 
 priv fn left(deadline: u64) -> u64 needs { std.sys.Clock } { std.u64.saturating_sub(deadline, std.sys.Clock.now()) }
 
+priv fn Output.fits(o: Output) -> bool { o.out.len() + o.err.len() <= MAX_OUTPUT }
+
+priv fn is_open(read: Result<u64, std.sys.IoError>) -> bool {
+    match read {
+        .Ok(n) => n > 0,
+        .Err(e) => e.kind is .TimedOut,
+    }
+}
+
 // A program the child left behind can keep the pipes open, so what is there now is all there is.
-priv fn collect(mut child: std.sys.IoChild, move out: std.bytes.Bytes) -> Ran fails { std.sys.IoError } {
-    while (child.read_stdout_within(mut out, 0) catch { std.sys.IoError { kind: .TimedOut, .. } => 0, _ => ? }) > 0 {}
-    let err = std.bytes.Bytes.new()
-    while (child.read_stderr_within(mut err, 0) catch { std.sys.IoError { kind: .TimedOut, .. } => 0, _ => ? }) > 0 {}
-    Ran { exit: child.try_wait()? ?? .Unknown, out, err }
+priv fn collect(mut child: std.sys.IoChild, mut got: Output) -> std.sys.Exit fails { std.sys.IoError } {
+    while got.fits() && (child.read_stdout_within(mut got.out, 0) catch { std.sys.IoError { kind: .TimedOut, .. } => 0, _ => ? }) > 0 {}
+    while got.fits() && (child.read_stderr_within(mut got.err, 0) catch { std.sys.IoError { kind: .TimedOut, .. } => 0, _ => ? }) > 0 {}
+    child.try_wait()? ?? .Unknown
 }

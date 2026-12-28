@@ -50,6 +50,16 @@ fn main() {
     let bytes = |key: &str| -> Vec<u8> {
         reply[key].as_str().map(|path| fs::read(path).unwrap()).unwrap_or_default()
     };
+    while reply["forever"] == true {
+        if std::io::stdout().write_all(&[b'x'; 65536]).is_err() {
+            return;
+        }
+    }
+    if reply["close_out"] == true {
+        let _ = std::io::stdout().write_all(&bytes("out"));
+        let _ = std::io::stdout().flush();
+        unsafe { libc::close(1) };
+    }
     let noise = vec![b'x'; reply["noise"].as_u64().unwrap_or(0) as usize];
     let err = thread::spawn(move || std::io::stderr().write_all(&noise));
     let _ = std::io::stderr().write_all(&bytes("err"));
