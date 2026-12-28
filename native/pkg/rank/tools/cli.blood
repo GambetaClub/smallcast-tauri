@@ -8,6 +8,8 @@ priv struct RankCase {
     scores: Map<str, f32>
     filter: Option<rank.Kind>
     query: str
+    // What was typed into the same list before `query`.
+    before: Option<Vec<str>>
 }
 
 @derive(std.Json)
@@ -33,9 +35,10 @@ priv fn recents_of(map: Map<str, u64>) -> rank.Recents {
 
 priv fn rank_line(line: str, mut out: rank.Results) -> str needs { rank.Libm } fails { std.json.Bad } {
     let c = std.json.decode<RankCase>(line)?
-    let ix = rank.Index.new(c.entries)
+    let ix = rank.Index.new(c.entries.clone())
     ix.set_recents(recents_of(c.recents))
     ix.set_usage(c.scores)
+    if c.before is .Some(typed) { for text in typed { ix.query(text, c.filter, c.files.len(), mut out) } }
     ix.query(c.query, c.filter, c.files.len(), mut out)
     let keys: Vec<str> = []
     for row in out.rows {

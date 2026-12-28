@@ -42,7 +42,7 @@ priv fn sample_entries() -> Vec<rank.Entry> {
 
 priv fn sample_index() -> rank.Index {
     let entries = sample_entries()
-    let ix = rank.Index.new(entries)
+    let ix = rank.Index.new(entries.clone())
     let recents = rank.Recents {}
     for i in 0..24u64 { recents.touch(entries[i * 16].key(), 1_790_000_000_000 + i) }
     ix.set_recents(recents)
@@ -53,7 +53,7 @@ pub fn bench_index(mut b: std.perf.Bencher) -> u64 {
     let entries = sample_entries()
     let total: u64 = 0
     while b.step() {
-        let _ = rank.Index.new(entries)
+        let _ = rank.Index.new(entries.clone())
         total = total.wrapping_add(1)
     }
     total
@@ -80,11 +80,31 @@ priv fn measure(label: str, queries: Vec<str>) needs { std.sys.Stdio, rank.Libm 
     std.sys.Stdio.write_out("p50 ${percentile(times, 50)}  p95 ${percentile(times, 95)}  p99 ${percentile(times, 99)}  max ${percentile(times, 100)}  allocations $allocations\n")?
 }
 
+// The largest clipboard history the store keeps, opened and typed into; every text is new to the caches.
+priv fn measure_clipboard(query: str) needs { std.sys.Stdio, rank.Libm } fails { std.sys.IoError } {
+    let w = Words { seed: 2 }
+    let entries: Vec<rank.Entry> = [.Clipboard { id: "$i", text: w.phrase(7000) } for i in 0..200u64]
+    let size: u64 = 0
+    for e in entries { size += e.name().len() }
+    let out = rank.Results.new()
+    let start = std.perf.now_ns()
+    let ix = rank.Index.new(move entries)
+    ix.query("", .Some(.Clipboard), 0, mut out)
+    std.sys.Stdio.write_out("clipboard of 200 texts, $size bytes, us\nopened ${(std.perf.now_ns() - start) / 1000}  letters")?
+    for end in 1..=query.len() {
+        start = std.perf.now_ns()
+        ix.query(query[0..end], .Some(.Clipboard), 0, mut out)
+        std.sys.Stdio.write_out(" ${(std.perf.now_ns() - start) / 1000}")?
+    }
+    std.sys.Stdio.write_out("\n")?
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let typed: Vec<str> = []
     for text in TYPED { for end in 0..=text.len() { typed.push(text[0..end].clone()) } }
     provide { rank.Libm } {
         measure("keystrokes", typed)?
         measure("long queries", [LONG.clone()])?
+        measure_clipboard("weathre report for the garden clients and more")?
     }
 }

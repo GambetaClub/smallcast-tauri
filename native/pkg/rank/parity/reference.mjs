@@ -1,5 +1,5 @@
 import * as original from "./palette.gen.mjs";
-import { calcCase, collationCase, fileQueryCase, rankCase, recentsCase, trainCase } from "./cases.mjs";
+import { calcCase, collationCase, fileQueryCase, longCase, rankCase, recentsCase, trainCase } from "./cases.mjs";
 
 const fileSearch = (query) => {
   const o = original.parseFileQuery(query);
@@ -26,4 +26,5 @@ print(JSON.stringify({
   calc: answered(6000, calcCase, original.evaluateMath),
   files: answered(1000, fileQueryCase, fileSearch),
   recents: answered(500, recentsCase, touched),
+  long: answered(1000, longCase, original.rank),
 }));

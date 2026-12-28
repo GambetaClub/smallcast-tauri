@@ -73,7 +73,7 @@ pub fn Entry.key(e: Entry) -> str {
 /// The key execute events are logged under, which `Model` scores are looked up by.
 pub fn Entry.usage_key(e: Entry) -> str {
     let units: Vec<u16> = []
-    std.utf16.utf8_to_utf16_into(e.name(), mut units)
+    std.utf16.utf8_to_utf16_into(e.name()[0..e.name().floor_char_boundary(std.num.min(e.name().len(), 256))], mut units)
     let kind = std.json.encode(e.kind())
     let name = if units.len() > 80 {
         "${std.utf16.utf16_to_utf8_lossy(units.view_of()[0..77])}…"
@@ -117,47 +117,47 @@ fn Entry.bucket(e: Entry) -> u8 {
 }
 
 // Scores multiply in floating point, so each entry keeps the order of the original key list.
-fn Entry.push_fields(e: Entry, mut fields: Vec<Field>, mut units: Vec<u16>) {
+fn Entry.push_fields(e: Entry, mut fields: Vec<Field>, mut table: Vec<u16>, mut units: Vec<u16>) {
     match e {
         .Command { name, subtitle, keyword, .. } => {
-            push_field(mut fields, mut units, 3.0, keyword)
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 0.8, subtitle)
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.8, subtitle)
         }
         .Snippet { name, keyword, text, .. } => {
-            push_field(mut fields, mut units, 3.0, keyword)
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 0.3, text)
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.3, text)
         }
         .Quicklink { name, keyword, url, .. } => {
-            push_field(mut fields, mut units, 3.0, keyword)
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 0.4, url)
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.4, url)
         }
         .App { name, path } | .File { path, name } => {
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 0.2, path)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.2, path)
         }
         .Agent { cwd, project, .. } => {
-            push_field(mut fields, mut units, 2.0, project)
-            push_field(mut fields, mut units, 0.2, cwd)
+            push_field(mut fields, mut table, mut units, 2.0, project)
+            push_field(mut fields, mut table, mut units, 0.2, cwd)
         }
         .Vite { url, cwd, project, .. } => {
-            push_field(mut fields, mut units, 2.0, project)
-            push_field(mut fields, mut units, 0.4, url)
-            push_field(mut fields, mut units, 0.2, cwd)
+            push_field(mut fields, mut table, mut units, 2.0, project)
+            push_field(mut fields, mut table, mut units, 0.4, url)
+            push_field(mut fields, mut table, mut units, 0.2, cwd)
         }
         .Docker { name, image, mode, .. } => {
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 1.0, image)
-            push_field(mut fields, mut units, 1.5, mode)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 1.0, image)
+            push_field(mut fields, mut table, mut units, 1.5, mode)
         }
-        .Clipboard { text, .. } => push_field(mut fields, mut units, 0.3, text),
+        .Clipboard { text, .. } => push_field(mut fields, mut table, mut units, 0.3, text),
         .Skill { name, description, path, .. } => {
-            push_field(mut fields, mut units, 2.0, name)
-            push_field(mut fields, mut units, 0.5, description)
-            push_field(mut fields, mut units, 0.2, path)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.5, description)
+            push_field(mut fields, mut table, mut units, 0.2, path)
         }
-        .GithubPr { url, .. } | .GithubIssue { url, .. } => push_field(mut fields, mut units, 0.4, url),
+        .GithubPr { url, .. } | .GithubIssue { url, .. } => push_field(mut fields, mut table, mut units, 0.4, url),
     }
 }

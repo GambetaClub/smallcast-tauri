@@ -62,6 +62,18 @@ priv fn is_case_ignorable(c: u32) -> bool {
     }
 }
 
+priv fn cased_before(s: str, to: u64) -> bool {
+    let bytes: [u8] = s
+    let at = to
+    while at > 0 {
+        at -= 1
+        if bytes[at] & 0xc0 == 0x80 { continue }
+        let c = std.text.decode_char(s, at).c
+        if !is_case_ignorable(c) { return is_cased(c) }
+    }
+    false
+}
+
 priv fn cased_follows(s: str, from: u64) -> bool {
     let at = from
     while at < s.len() {
@@ -73,10 +85,11 @@ priv fn cased_follows(s: str, from: u64) -> bool {
 }
 
 // std.text.lower is one scalar to one; JavaScript also expands U+0130 and has a final sigma.
-priv fn lower_into(s: str, mut out: Vec<u16>) {
-    let at: u64 = 0
-    let after_cased = false
-    while at < s.len() {
+priv fn lower_into(s: str, mut out: Vec<u16>) { lower_range(s, 0, s.len(), mut out) }
+
+priv fn lower_range(s: str, from: u64, to: u64, mut out: Vec<u16>) {
+    let at = from
+    while at < to {
         let d = std.text.decode_char(s, at)
         at += d.len
         if d.c < 128 {
@@ -84,18 +97,17 @@ priv fn lower_into(s: str, mut out: Vec<u16>) {
         } else if d.c == 0x130 {
             out.push('i')
             out.push(0x307)
-        } else if d.c == 0x3a3 && after_cased && !cased_follows(s, at) {
+        } else if d.c == 0x3a3 && cased_before(s, at - d.len) && !cased_follows(s, at) {
             out.push(0x3c2)
         } else {
             push_unit(mut out, std.text.lower_char(d.c))
         }
-        if !is_case_ignorable(d.c) { after_cased = is_cased(d.c) }
     }
 }
 
-priv fn push_lower(s: str, mut out: Vec<u16>) -> Span {
+priv fn push_lower(s: str, mut table: Vec<u16>, mut out: Vec<u16>) -> Span {
     let from = out.len()
-    lower_into(s, mut out)
+    if s.len() > LONG { lower_long(s, mut table, mut out) } else { lower_into(s, mut out) }
     Span { from, to: out.len() }
 }
 

@@ -48,13 +48,50 @@ priv fn sort_key(name: str) -> Vec<u16> {
     key
 }
 
-priv fn collation_ranks(keys: Vec<Vec<u16>>) -> Vec<u32> {
+priv const KEY_CHARS: u64 = 64
+
+// The key of a long name stops after its first letters, which decide nearly every comparison.
+priv struct Key { units: Vec<u16>, whole: bool }
+
+priv fn first_key(name: str) -> Key {
+    let n: u64 = 0
+    for (at, c) in std.text.char_indices(name) {
+        // A breve changes the letter before it.
+        if n >= KEY_CHARS && c != 0x306 {
+            let units = sort_key(name[0..at])
+            units.truncate(units.index_of(0) ?? units.len())
+            return Key { units, whole: false }
+        }
+        n += 1
+    }
+    Key { units: sort_key(name), whole: true }
+}
+
+priv fn compare_keys(a: Key, b: Key) -> Option<std.Ordering> {
+    if a.whole && b.whole { return .Some(std.Ord.cmp(a.units, b.units)) }
+    let n = std.num.min(a.units.len(), b.units.len())
+    let order = std.slice.cmp(a.units.view_of()[0..n], b.units.view_of()[0..n])
+    if order == .Equal { .None } else { .Some(order) }
+}
+
+// Names alike for long, such as two versions of one text: what they share gives equal keys, so only the rest is compared.
+priv fn compare_names(a: str, b: str) -> std.Ordering {
+    let same = std.bytes.common_prefix_len(a, b)
+    let from = a.floor_char_boundary(a.floor_char_boundary(same).saturating_sub(1))
+    let x = a[from..a.len()]
+    let y = b[from..b.len()]
+    compare_keys(first_key(x), first_key(y)) ?? std.Ord.cmp(sort_key(x), sort_key(y))
+}
+
+priv fn collation_ranks(entries: Vec<Entry>) -> Vec<u32> {
+    let keys = [first_key(e.name()) for e in entries]
     let order = [i for i in 0..keys.len()]
-    order.sort_by { a, b => std.Ord.cmp(keys[a], keys[b]) }
+    order.sort_by { a, b => compare_keys(keys[a], keys[b]) ?? compare_names(entries[a].name(), entries[b].name()) }
     let ranks = Vec.filled(keys.len(), 0u32)
     for n in 1..order.len() {
-        let step: u32 = if keys[order[n]] == keys[order[n - 1]] { 0 } else { 1 }
-        ranks[order[n]] = ranks[order[n - 1]] + step
+        let (a, b) = (order[n - 1], order[n])
+        let equal = (compare_keys(keys[a], keys[b]) ?? compare_names(entries[a].name(), entries[b].name())) == .Equal
+        ranks[b] = ranks[a] + if equal { 0 } else { 1 }
     }
     ranks
 }

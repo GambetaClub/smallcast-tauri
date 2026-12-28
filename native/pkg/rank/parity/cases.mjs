@@ -113,6 +113,62 @@ export function rankCase(keys) {
   return { entries, files, recents, scores, filter, query: query(entries).toWellFormed() };
 }
 
+const RARE = [..."İΣΑΣσςKÅẞßǅ𐐀𐐨𑢠🎉👩🏽‍💻\u00a0\u2028\u3000\u0085\ufeffi\u0307и\u0306l·"];
+
+const plain = (query, entries, filter = null) => ({ entries, files: [], recents: {}, scores: {}, filter, query, before: [] });
+
+// Names that differ only after a long shared start, where a mark may still change the letter before it.
+function alikeCase() {
+  const shared = "a".repeat(pick([62, 63, 64, 65, 300, 9000]));
+  const ends = ["", "и", "и\u0306", "й", "иа", "и\u0306а", "И\u0306", "l", "l·", "l·l", "L·", "e", "é", "E", "e\u0301", "ea", "éa", " ", "z"];
+  return plain("", times(12, (i) => ({ kind: "app", name: shared + pick(ends) + pick(["", "", "b", "É"]), path: `/${i}` })));
+}
+
+// The one place that fits has letters the query lacks, anywhere in the text; a row that is missing shows it was not found.
+function plantedCase() {
+  const query = "xyzwvutsr".slice(0, 3 + int(7));
+  const entries = times(2, (i) => {
+    const cut = 1 + int(query.length - 1);
+    const planted = query.slice(0, cut) + "qq".slice(0, 1 + int(Math.floor(query.length * 0.35))) + query.slice(cut);
+    const text = times(260 + int(500), () => pick([..."mnop "])).join("");
+    const at = int(text.length);
+    return { kind: "clipboard", id: `${i}`, text: text.slice(0, at) + planted + text.slice(at) };
+  });
+  return plain(query, entries, "clipboard");
+}
+
+// Past 256 units a text is searched another way, so these are long, partly alike and typed letter by letter into one list.
+export function longCase(keys) {
+  if (chance(0.15)) return alikeCase();
+  if (chance(0.4)) return plantedCase();
+  const text = () => {
+    const most = chance(0.05) ? 9000 : 60 + int(700);
+    let s = phrase(40 + int(20));
+    while (s.length < most) s += pick([" ", " ", " ", "\n", "\u00a0"]) + (chance(0.1) ? times(1 + int(4), () => pick(RARE)).join("") : recase(word()));
+    return s;
+  };
+  const texts = times(2 + int(5), text);
+  if (chance(0.5)) times(3, () => {
+    const twin = pick(texts);
+    const at = int(twin.length);
+    texts.push((twin.slice(0, at) + pick([word(), "é", "E", "и\u0306", " ", ""]) + twin.slice(at + int(2))).toWellFormed());
+  });
+  const kind = pick(["clipboard", "clipboard", "snippet", "skill", "app"]);
+  const entries = texts.map((long, i) => {
+    const e = entry(kind, i);
+    for (const field of ["text", "description"]) if (field in e) e[field] = long;
+    if (chance(0.2)) for (const field of ["name", "keyword"]) if (field in e) e[field] = pick(texts);
+    return e;
+  });
+  const from = pick(texts);
+  const at = int(from.length);
+  const part = from.slice(at, at + pick([1, 2, 2 + int(12), 20 + int(50)]));
+  const typed = pick([part, part, typo(part), typo(typo(part)), pick(RARE), word().slice(0, 2), prose().slice(0, 90), from]).toWellFormed();
+  const recents = Object.fromEntries(times(int(3), () => [keys.entryKey(pick(entries)), 1_790_000_000_000 + int(9)]));
+  const before = [typed.slice(0, -2), typed.slice(0, -1)].map((s) => s.toWellFormed());
+  return { entries, files: [], recents, scores: {}, filter: chance(0.5) ? kind : null, query: typed, before };
+}
+
 export function collationCase() {
   const letters = [..."aAàÀâäæbBßcCçdDðeEéÈêëfFgğhHiIíİıjJkKlŁłmMnNñoOóöøœpPqrRsSšŞtTþuUüvwxXyYýzZžαΑάβγΓσςжЖёиИйЙ東京あア"];
   const marks = [..." -_.,:;!?'\"()[]{}@*/\\&#%`^+<>=|~$0123456789¼²…—“”‘’«»•·©®™€£¥→⌘⇧★☂😀🎉🚀👍🏽‍️\u0301\u0306\u0308\u00ad"];

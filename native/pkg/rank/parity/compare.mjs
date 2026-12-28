@@ -37,6 +37,7 @@ const counts = [{ input: { saved: JSON.stringify(full), score_at_ms: 8 * 3_600_0
 
 const suites = [
   ["rank", "rank", reference.rank],
+  ["long texts", "rank", reference.long],
   ["localeCompare", "rank", reference.collation],
   ["calc", "calc", reference.calc],
   ["file query", "files", reference.files],

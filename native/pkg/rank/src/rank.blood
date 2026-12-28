@@ -10,10 +10,9 @@ priv struct Item {
     kind: Kind
     priority: u8
     bucket: u8
-    name: Span
-    keyword: Span
-    words: Span
-    fields: Span
+    name: Span = Span {}
+    keyword: Span = Span {}
+    fields: Span = Span {}
     collation: u32
     recent: u64 = 0
     usage: f32 = -1.0
@@ -21,7 +20,14 @@ priv struct Item {
     usage_key: str
 }
 
-pub struct Index { priv units: Vec<u16>, priv words: Vec<Span>, priv fields: Vec<Field>, priv items: Vec<Item> }
+pub struct Index {
+    priv entries: Vec<Entry>
+    priv items: Vec<Item>
+    priv is_read: bool = false
+    priv units: Vec<u16> = []
+    priv fields: Vec<Field> = []
+    priv distances: Vec<Distances> = []
+}
 
 @derive(Copy, Eq)
 pub enum Row { Calc, File { at: u64 }, Entry { at: u64 } }
@@ -53,30 +59,36 @@ priv fn push_words(mut words: Vec<Span>, units: Vec<u16>, name: Span) -> Span {
     Span { from: first, to: words.len() }
 }
 
-pub fn Index.new(entries: Vec<Entry>) -> Index {
-    let ix = Index { units: [], words: [], fields: [], items: [] }
-    let collation = collation_ranks([sort_key(e.name()) for e in entries])
+pub fn Index.new(move entries: Vec<Entry>) -> Index {
+    let collation = collation_ranks(entries)
+    let items: Vec<Item> = []
     for i in 0..entries.len() {
         let e = entries[i]
-        let first = ix.fields.len()
-        e.push_fields(mut ix.fields, mut ix.units)
-        let name = push_lower(e.name(), mut ix.units)
-        let keyword = push_lower(e.keyword(), mut ix.units)
-        let words = push_words(mut ix.words, ix.units, name)
-        ix.items.push(Item {
-            kind: e.kind(),
-            priority: e.priority(),
-            bucket: e.bucket(),
-            name,
-            keyword,
-            words,
-            fields: Span { from: first, to: ix.fields.len() },
-            collation: collation[i],
-            key: e.key(),
-            usage_key: e.usage_key(),
+        items.push(Item {
+            kind: e.kind(), priority: e.priority(), bucket: e.bucket(), collation: collation[i], key: e.key(), usage_key: e.usage_key(),
         })
     }
-    ix
+    Index { entries, items }
+}
+
+// Left until something is typed: a clipboard history of 10 MB must not hold up its own list.
+fn Index.read(mut ix: Index) {
+    if ix.is_read { return }
+    ix.is_read = true
+    let lower: Vec<u16> = []
+    let size: u64 = 0
+    for e in ix.entries { size += e.name().len() }
+    ix.units.reserve(size)
+    for i in 0..ix.items.len() {
+        let e = ix.entries[i]
+        let first = ix.fields.len()
+        e.push_fields(mut ix.fields, mut lower, mut ix.units)
+        let fields = Span { from: first, to: ix.fields.len() }
+        ix.items[i].fields = fields
+        // The name of a clipboard entry is its text, which is its one field.
+        ix.items[i].name = if e is .Clipboard { .. } && fields.len() == 1 { ix.fields[first].text } else { push_lower(e.name(), mut lower, mut ix.units) }
+        ix.items[i].keyword = push_lower(e.keyword(), mut lower, mut ix.units)
+    }
 }
 
 pub fn Index.set_recents(mut ix: Index, recents: Recents) {
@@ -94,9 +106,15 @@ pub fn Index.set_usage(mut ix: Index, usage: Map<str, f32>) {
 fn Index.text(ix: Index, s: Span) -> [u16] { ix.units.view_of()[s.from..s.to] }
 
 fn Index.starts_word(ix: Index, item: Item, query: [u16]) -> bool {
-    if starts_with(ix.text(item.name), query) || starts_with(ix.text(item.keyword), query) { return true }
-    for w in item.words.from..item.words.to {
-        if starts_with(ix.text(ix.words[w]), query) { return true }
+    starts_with(ix.text(item.name), query) || starts_with(ix.text(item.keyword), query) || has_word(ix.text(item.name), query)
+}
+
+priv fn has_word(text: [u16], query: [u16]) -> bool {
+    for u in query { if is_space(u.to_u32()) { return false } }
+    let at = find_start(text, query[0], 1)
+    while at < text.len() {
+        if is_space(text[at - 1].to_u32()) && starts_with(text[at..text.len()], query) { return true }
+        at = find_start(text, query[0], at + 1)
     }
     false
 }
@@ -127,8 +145,8 @@ fn Index.order_short(ix: Index, filter: Option<Kind>, mut out: Results) {
     stable_sort(mut out.order, mut out.sorter, { x, y => by_recency(ix.items[x.to_u64()], ix.items[y.to_u64()]) })
 }
 
-fn Index.order_fuzzy(ix: Index, filter: Option<Kind>, mut out: Results) needs { Libm } {
-    out.matcher.search(out.query, ix.units, ix.fields)
+fn Index.order_fuzzy(mut ix: Index, filter: Option<Kind>, mut out: Results) needs { Libm } {
+    out.matcher.search(out.query, ix.units, ix.fields, mut ix.distances)
     out.scores.clear()
     for i in 0..ix.items.len() {
         let score = out.matcher.score(ix.fields, ix.items[i].fields)
@@ -174,7 +192,7 @@ priv fn shows(item: Item, filter: Option<Kind>) -> bool {
 }
 
 /// Fills `out.rows` for one keystroke. `files` counts the caller's file rows for this same query.
-pub fn Index.query(ix: Index, text: str, filter: Option<Kind>, files: u64, mut out: Results) needs { Libm } {
+pub fn Index.query(mut ix: Index, text: str, filter: Option<Kind>, files: u64, mut out: Results) needs { Libm } {
     out.rows.clear()
     out.calc = .None
     out.order.clear()
@@ -192,6 +210,7 @@ pub fn Index.query(ix: Index, text: str, filter: Option<Kind>, files: u64, mut o
         ix.order_empty(filter, mut out)
         if !(filter is .Some(.Clipboard)) { limit = MAX_ROWS_EMPTY }
     } else {
+        ix.read()
         if utf16_len(q) <= 2 { ix.order_short(filter, mut out) } else { ix.order_fuzzy(filter, mut out) }
         ix.group_by_bucket(mut out)
     }
