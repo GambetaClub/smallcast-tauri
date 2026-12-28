@@ -7,7 +7,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: ButtonKind, 
     let (back, hover, ink, face) = match kind {
         .Normal => (c.fill_3, c.fill_4, c.ink, ui.FACE_REGULAR)
         .Primary => (c.accent, ui.Color.over_srgb(c.accent, ui.Color.from_rgb(0x000000, 1.0), 0.08), c.back, ui.FACE_MEDIUM)
-        .Dangerous => (c.fill_3, c.danger.with_alpha(0.12), c.danger, ui.FACE_REGULAR)
+        .Dangerous => (c.fill_3, c.tint(c.danger, 0.12), c.danger, ui.FACE_REGULAR)
     }
     let style = ui.Style { font: ui.Font.sized(12.0, face), color: .Some(ink), bg: .Some(back), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0) }
     if enabled {
@@ -83,6 +83,8 @@ pub fn choice<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], chosen: u64, c:
             })
             v.button_box(labels[i], labels[i], .Hug, .Hug, style, pick(i))
             v.describe(if i == chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            if i > 0 { for back in [ui.KeyIn.Left, ui.KeyIn.Up] { v.on_key(back, ui.Mods {}, pick(i - 1)) } }
+            if i + 1 < labels.len() { for on in [ui.KeyIn.Right, ui.KeyIn.Down] { v.on_key(on, ui.Mods {}, pick(i + 1)) } }
         }
     }
 }

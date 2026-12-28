@@ -44,7 +44,7 @@ pub struct AreaSpec {
     pub w: f32
     pub h: f32
     pub hidden: bool = false
-    /// Off leaves Command+Backspace to the screen.
+    /// Off leaves Command+Backspace and Command+Delete to the screen.
     pub erases_line: bool = true
 }
 
@@ -55,12 +55,11 @@ priv struct Letter { at: u64, w: f32 }
 priv struct Line { start: u64, end: u64, first: u64, last: u64 }
 
 pub fn Area.new(move text: str) -> Area {
-    Area { doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit { edits: 1000 }) }
+    let end = text.len()
+    Area { doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit { edits: 1000 }), selection: ui.doc.Selection { anchor: end, caret: end } }
 }
 
 pub fn Area.text(a: Area) -> str { a.doc.to_str() }
-
-pub fn Area.is_blank(a: Area) -> bool { a.doc.to_str().trim().is_empty() }
 
 pub fn Area.selected(a: Area) -> str {
     let s = ordered(a.selection)
@@ -249,7 +248,7 @@ priv fn Page.edit_for(p: Page, a: Area, spec: AreaSpec, key: ui.KeyIn, mods: ui.
             go(a, p.step(row, caret, unit, right), extend)
         }
         .Delete { unit, right } => {
-            if unit is .Line && !right && !spec.erases_line { return .None }
+            if !spec.erases_line && mods.cmd && !mods.ctrl && !mods.opt { return .None }
             let empty = a.selection.anchor == a.selection.caret
             let selection = if empty { ui.doc.Selection { anchor: p.step(row, caret, unit, right), caret } } else { a.selection }
             .Some(.Replace { selection, text: "" })
@@ -319,7 +318,7 @@ pub fn area<Msg>(mut v: ui.View<Msg>, key: str, hint: str, a: Area, spec: AreaSp
                 v.stack_ix(row, ui.Box { h: .Fixed(AREA_LINE_H) }) { mut v =>
                     let from = page.x_of(row, marked.anchor)
                     let to = page.x_of(row, marked.caret)
-                    if to > from { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from, 0.0, to - from, AREA_LINE_H), fill: c.accent.with_alpha(0.32) }) }
+                    if to > from { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from, 0.0, to - from, AREA_LINE_H), fill: c.tint(c.accent, 0.32) }) }
                     if a.focused && row == caret_row {
                         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(page.x_of(row, caret), 0.0, 1.5, AREA_LINE_H), fill: c.ink })
                     }
