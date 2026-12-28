@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 export LC_ALL=en_US.UTF-8 NODE_PATH="$PWD/node_modules"
 mkdir -p .build
 npm ci --silent
-(cd .. && "$BLOOD" build reports.parity.main -o parity/.build/reports)
+(cd .. && "$BLOOD" build --release reports.parity.main -o parity/.build/reports)
 node_modules/.bin/esbuild original.jsx --bundle --format=esm --platform=node --jsx=automatic \
   --external:react --external:react-dom --log-level=error --outfile=.build/original.mjs
 running=

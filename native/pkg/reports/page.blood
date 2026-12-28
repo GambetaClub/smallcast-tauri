@@ -1,7 +1,7 @@
 namespace reports
 
-/// Everything a screen shows.
-pub struct Page { pub title: str, pub hint: str = "esc to close", pub body: Body }
+/// Everything a screen shows. `visit` changes when the whole of it is replaced and starts again at the top.
+pub struct Page { pub title: str, pub hint: str = "esc to close", pub visit: u64, pub body: Body }
 
 pub enum Body {
     Help { groups: Vec<HelpGroup>, footer: str }
@@ -16,12 +16,12 @@ pub struct Button { pub label: str, pub send: Msg }
 pub fn Reports.page(r: Reports) -> Option<Page> {
     match r.screen {
         .None => .None
-        .Help => .Some(Page { title: "Help · smallcast", body: help() })
+        .Help => .Some(Page { title: "Help · smallcast", visit: r.visit, body: help() })
         .Stats => .Some(Page {
-            title: "System Stats"
+            title: "System Stats", visit: r.visit
             body: if r.stats is .Some(s) { Body.Stats(stats_page(s, r.auto)) } else { r.notice(r.asking) }
         })
-        .Analytics => .Some(Page { title: "Analytics · smallcast", body: r.analytics_body() })
+        .Analytics => .Some(Page { title: "Analytics · smallcast", visit: r.visit, body: r.analytics_body() })
     }
 }
 

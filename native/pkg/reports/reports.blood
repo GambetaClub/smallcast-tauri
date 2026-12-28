@@ -17,10 +17,19 @@ pub enum Msg {
     ConfirmClear
     StatsLoaded { stats: live.Stats }
     StatsFailed { why: str }
-    AnalyticsLoaded { summary: store.Summary }
+    AnalyticsLoaded { usage: Usage }
     AnalyticsFailed { why: str }
     Cleared
     ClearFailed { why: str }
+}
+
+/// A summary with its first and last moment written in local time.
+pub struct Usage { priv summary: store.Summary, priv first: str, priv last: str }
+
+pub fn Usage.new(move summary: store.Summary) -> Usage needs { std.sys.Clock } {
+    let first = local_time(summary.first_event_ts)
+    let last = local_time(summary.last_event_ts)
+    Usage { summary: move summary, first, last }
 }
 
 /// Each load and clear is answered with exactly one message, even after the screen has closed.
@@ -29,8 +38,6 @@ pub enum Request { LoadStats, LoadAnalytics, ClearAnalytics, Copy { text: str },
 
 @derive(Copy, Eq)
 priv enum Work { None, Load, OutdatedLoad, Clear }
-
-priv struct Usage { summary: store.Summary, first: str, last: str }
 
 pub struct Reports {
     pub log_path: str
@@ -43,6 +50,7 @@ pub struct Reports {
     priv usage: Option<Usage> = .None
     priv work: Work = .None
     priv confirming: bool = false
+    priv visit: u64 = 0
 }
 
 pub fn Reports.new(log_path: str) -> Reports { Reports { log_path: log_path.clone() } }
@@ -50,7 +58,7 @@ pub fn Reports.new(log_path: str) -> Reports { Reports { log_path: log_path.clon
 /// When the next `Tick` is wanted, on the clock `update` is given.
 pub fn Reports.next_tick(r: Reports) -> Option<u64> { if r.screen == .Stats && r.auto { .Some(r.due_ms) } else { .None } }
 
-pub fn Reports.update(mut r: Reports, move msg: Msg, now_ms: u64) -> Vec<Request> needs { std.sys.Clock } {
+pub fn Reports.update(mut r: Reports, move msg: Msg, now_ms: u64) -> Vec<Request> {
     let out: Vec<Request> = []
     match move msg {
         .Open { screen } => {
@@ -87,11 +95,7 @@ pub fn Reports.update(mut r: Reports, move msg: Msg, now_ms: u64) -> Vec<Request
             r.asking = false
             if r.screen == .Stats { r.fail_with(move why, mut out) }
         }
-        .AnalyticsLoaded { summary } => if r.finish_load(mut out) {
-            let first = local_time(summary.first_event_ts)
-            let last = local_time(summary.last_event_ts)
-            r.usage = .Some(Usage { summary: move summary, first, last })
-        }
+        .AnalyticsLoaded { usage } => if r.finish_load(mut out) { r.usage = .Some(move usage) }
         .AnalyticsFailed { why } => if r.finish_load(mut out) { r.fail_with(move why, mut out) }
         .Cleared => {
             r.work = .None
@@ -110,6 +114,7 @@ pub fn Reports.update(mut r: Reports, move msg: Msg, now_ms: u64) -> Vec<Request
 
 priv fn Reports.reset(mut r: Reports, screen: Screen) {
     r.screen = screen
+    r.visit += 1
     r.failed = ""
     r.stats = .None
     r.auto = true
@@ -126,6 +131,7 @@ priv fn Reports.load(mut r: Reports, mut out: Vec<Request>) {
     if r.screen == .Analytics && r.work == .None {
         r.work = .Load
         r.failed = ""
+        r.visit += 1
         out.push(.LoadAnalytics)
     }
 }

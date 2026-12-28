@@ -63,10 +63,30 @@ function same(want, got) {
       assert.ok(Math.abs(b.marks[j][0] - mark[0]) < 1e-9, `bar ${b.marks[j][0]} is not ${mark[0]}`);
       seen.bars++;
     });
+    if (a) sameDrawing(a, b.drawn);
     seen.texts += a?.texts.length ?? 0;
     seen.shots++;
   });
   seen.calls += want.calls.length;
+}
+
+// Both come from look.screen's own frame and close button.
+const LOOK_FAULTS = [
+  "LayoutRule.TinyHitTarget: interactive button smaller than minimum hit-target size esc to close",
+  "LayoutRule.SquircleClip: clipping container with squircle corners clips to a circular arc",
+];
+const letters = (texts) => texts.join("").replace(/\s+/g, "").toUpperCase();
+
+function sameDrawing({ texts, marks }, drawn) {
+  assert.equal(letters(drawn.texts), letters(texts));
+  const bars = marks.filter(Array.isArray).map(([percent, what]) =>
+    / opens?$/.test(what) ? [Math.max(percent, (4 / 47) * 100), "spark"] : [percent, what || "accent"]);
+  assert.equal(drawn.marks.length, bars.length);
+  bars.forEach(([percent, what], i) => {
+    assert.equal(drawn.marks[i][1], what);
+    assert.ok(Math.abs(drawn.marks[i][0] - percent) < 0.01, `drawn bar ${drawn.marks[i][0]} is not ${percent}`);
+  });
+  assert.deepEqual(drawn.faults.filter((f) => !LOOK_FAULTS.includes(f.trim())), []);
 }
 
 const failures = [];

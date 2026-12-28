@@ -1,5 +1,10 @@
 Package {
     name: "reports"
     entry: "reports.parity.main"
-    deps: [Dep { name: "live", allow_ffi: true }, Dep { name: "store" }]
+    deps: [
+        Dep { name: "live", allow_ffi: true }
+        Dep { name: "store" }
+        Dep { name: "look" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
 }

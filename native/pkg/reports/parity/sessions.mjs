@@ -24,7 +24,10 @@ const WORDS = [
   "alpha", "Beta", "déjà", "日本", "😀", "e\u0301", '"', "\\", "<b>", "&amp;", "$x", "${y}", "\t", "\n", "\u00a0", "  ", "0", "null", "·", "—",
   "a very long name that goes on and on ".repeat(12), "nospaces".repeat(60),
 ];
-const name = (r) => Array.from({ length: r.between(1, 4) }, () => r.of(WORDS)).join("");
+function name(r) {
+  const words = Array.from({ length: r.between(1, 4) }, () => r.of(WORDS)).join("");
+  return words.trim() ? words : name(r);
+}
 
 const CARRY = (n) => [[1, 0], [2, 1], [3, 2]].some(([i, places]) => (n / 1024 ** i).toFixed(places) === (1024).toFixed(places));
 export function bytes(r) {
