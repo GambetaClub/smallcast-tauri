@@ -1,0 +1,46 @@
+namespace look
+
+pub struct Colors {
+    pub back: ui.Color,
+    pub active: ui.Color,
+    pub ink: ui.Color,
+    pub dim: ui.Color,
+    pub faint: ui.Color,
+    pub line: ui.Color,
+    pub line_strong: ui.Color,
+    pub fill_1: ui.Color,
+    pub fill_2: ui.Color,
+    pub fill_3: ui.Color,
+    pub fill_4: ui.Color,
+    pub accent: ui.Color,
+    pub warn: ui.Color,
+    pub danger: ui.Color,
+    pub danger_ink: ui.Color,
+    pub danger_back: ui.Color,
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn colors(light: bool) -> Colors {
+    if light {
+        let shade = rgb(0x17181a)
+        Colors {
+            back: rgb(0xffffff), active: rgb(0xf1f1f0), ink: shade, dim: rgb(0x6f6e68), faint: rgb(0x85847e),
+            line: shade.with_alpha(0.10), line_strong: shade.with_alpha(0.22),
+            fill_1: shade.with_alpha(0.03), fill_2: shade.with_alpha(0.05),
+            fill_3: shade.with_alpha(0.07), fill_4: shade.with_alpha(0.10),
+            accent: rgb(0x2f6fed), warn: rgb(0xb8431c),
+            danger: rgb(0xe11d48), danger_ink: rgb(0x9f1239), danger_back: rgb(0xfff1f2),
+        }
+    } else {
+        let shade = rgb(0xffffff)
+        Colors {
+            back: rgb(0x171717), active: rgb(0x262626), ink: rgb(0xf5f5f5), dim: rgb(0xa3a3a3), faint: rgb(0x8a8a8a),
+            line: shade.with_alpha(0.10), line_strong: shade.with_alpha(0.24),
+            fill_1: shade.with_alpha(0.03), fill_2: shade.with_alpha(0.06),
+            fill_3: shade.with_alpha(0.09), fill_4: shade.with_alpha(0.12),
+            accent: rgb(0x6b9bf7), warn: rgb(0xf0a070),
+            danger: rgb(0xfb7185), danger_ink: rgb(0xfecdd3), danger_back: rgb(0x3b0d17),
+        }
+    }
+}
