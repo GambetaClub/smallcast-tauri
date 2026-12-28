@@ -283,15 +283,17 @@ pub fn Config.to_json(c: Config) -> std.json.Value {
     finish(move o, c.extra)
 }
 
-priv fn initial_config(home: str) -> Config needs { std.sys.Fs } fails { Shape, std.sys.IoError } {
-    let w = std.json.object()
-    w.push("id", json_text("personal"))
-    w.push("name", json_text("Personal"))
-    w.push("color", json_text("#7bd88f"))
+priv fn initial_config(folders: Vec<str>, home: str) -> Config needs { std.sys.Fs } fails { Shape, std.sys.IoError } {
+    let ids: Vec<str> = if folders.is_empty() { ["personal"] } else { folders.clone() }
     let o = std.json.object()
-    o.push("active_workspace", json_text("personal"))
-    o.push("workspaces", json_list([w.finish()]))
+    o.push("active_workspace", json_text(ids[0]))
+    o.push("workspaces", json_list([initial_workspace(id).to_json() for id in ids]))
     config_of(o.finish(), home)?
+}
+
+priv fn initial_workspace(id: str) -> Workspace {
+    if id == "personal" { return Workspace { id: id.clone(), name: "Personal", color: .Some("#7bd88f"), extra: [] } }
+    Workspace { id: id.clone(), name: id.clone(), color: .None, extra: [] }
 }
 
 priv fn texts(v: std.json.Value, key: str) -> Vec<str> fails { Shape } {

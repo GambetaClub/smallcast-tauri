@@ -8,16 +8,27 @@ pub struct ClipboardEntry {
     pub extra: Vec<Member>,
 }
 
-pub struct Clipboard { priv root: str, priv last_seen: Option<str>, priv suppress: Option<str>, priv ids: std.uuid.Sequence }
+pub struct Clipboard { pub damaged: Option<Damaged>, priv root: str, priv last_seen: Option<str>, priv suppress: Option<str>, priv ids: std.uuid.Sequence }
 
 priv const MAX_ENTRIES: u64 = 200
 priv const MAX_TEXT_BYTES: u64 = 50_000
 
-pub fn open_clipboard(root: str) -> Clipboard needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
+/// A damaged history does not stop the app: `damaged` says what to tell the user.
+pub fn open_clipboard(root: str) -> Clipboard needs { std.sys.Fs } fails { std.sys.IoError } {
     create_folder(root)?
-    let entries = load_clipboard(root)?
+    let held = lock(root)?
+    defer std.sys.Fs.close_quiet(move held)
+    let damaged: Option<Damaged> = .None
+    let entries = try { load_clipboard(root)? } catch {
+        Corrupt { path, why } => {
+            damaged = .Some(keep_damaged(Corrupt { path, why })?)
+            save_clipboard(root, [])?
+            []
+        }
+        _ => ?,
+    }
     let last_seen: Option<str> = if entries.is_empty() { .None } else { .Some(entries[0].text.clone()) }
-    Clipboard { root: root.clone(), last_seen, suppress: .None, ids: std.uuid.Sequence {} }
+    Clipboard { damaged, root: root.clone(), last_seen, suppress: .None, ids: std.uuid.Sequence {} }
 }
 
 pub fn Clipboard.entries(c: Clipboard) -> Vec<ClipboardEntry> needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {

@@ -57,6 +57,7 @@ priv fn run_store(mut s: store.Store, name: str, op: std.json.Value) -> std.json
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
     fails { std.sys.IoError, std.os.Errno, std.NotFound, store.Corrupt, store.Missing } {
     if name == "config" { return s.config.to_json() }
+    if name == "damaged" { return damaged(s.damaged) }
     if name == "set_config" {
         s.update_config { mut c => set_config(mut c, op) }?
         return s.config.to_json()
@@ -110,8 +111,14 @@ priv fn run_clipboard(mut c: store.Clipboard, name: str, op: std.json.Value) -> 
     if name == "clip_suppress" { c.suppress_next(text(op, "text")?) }
     if name == "clip_clear" { c.clear()? }
     if name == "clip_delete" { c.delete(nth([e.id.clone() for e in c.entries()?], op))? }
+    if name == "clip_damaged" { return damaged(c.damaged) }
     if name == "clip_entries" { return list([e.to_json() for e in c.entries()?]) }
     .Null
+}
+
+priv fn damaged(d: Option<store.Damaged>) -> std.json.Value {
+    let .Some(x) = d else { return .Null }
+    object([("path", string(x.path)), ("kept_as", string(x.kept_as)), ("why", string(x.why))])
 }
 
 priv fn set_config(mut c: store.Config, op: std.json.Value) {

@@ -1,6 +1,6 @@
 namespace store
 
-pub struct Store { pub root: str, pub config: Config, priv home: str, priv ids: std.uuid.Sequence }
+pub struct Store { pub root: str, pub config: Config, pub damaged: Option<Damaged>, priv home: str, priv ids: std.uuid.Sequence }
 
 pub struct NewSnippet { pub name: str, pub text: str, pub keyword: Option<str> = .None, pub sensitive: bool = false }
 
@@ -25,15 +25,23 @@ pub struct QuicklinkChange {
 @derive(Copy)
 pub struct Imported { pub snippets: u64, pub quicklinks: u64, pub skipped: u64 }
 
+/// A damaged config does not stop the app: `damaged` says what to tell the user.
 pub fn open(root: str, home: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
     create_folder(root)?
+    let damaged: Option<Damaged> = .None
     let config = {
         let held = lock(root)?
         defer std.sys.Fs.close_quiet(move held)
-        load_config(root, home)?
+        try { load_config(root, home)? } catch {
+            Corrupt { path, why } => {
+                damaged = .Some(keep_damaged(Corrupt { path, why })?)
+                new_config(root, home)?
+            }
+            _ => ?,
+        }
     }
     create_folder(workspace_dir(root, config))?
-    Store { root: root.clone(), config, home: home.clone(), ids: std.uuid.Sequence {} }
+    Store { root: root.clone(), config, damaged, home: home.clone(), ids: std.uuid.Sequence {} }
 }
 
 /// Applies `change` to the config on disk, so another process's edits survive.
@@ -257,16 +265,32 @@ priv fn load_config(root: str, home: str) -> Config needs { std.sys.Fs } fails {
     try {
         match read(path)? {
             .Some(v) => config_of(v, home)?,
-            .None => {
-                let c = initial_config(home)?
-                write(path, c.to_json())?
-                c
-            }
+            .None => new_config(root, home)?,
         }
     } catch {
         Shape { why } => fail Corrupt { path, why },
         _ => ?,
     }
+}
+
+priv fn new_config(root: str, home: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
+    let path = config_path(root)
+    let c = initial_config(workspace_folders(root)?, home) catch { Shape { why } => fail Corrupt { path, why }, _ => ? }
+    write(path, c.to_json())?
+    c
+}
+
+// Newest first: every save touches its folder, so the first is the workspace used last.
+priv fn workspace_folders(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.join(root, "workspaces")
+    if !std.sys.Fs.exists(parent)? { return [] }
+    let found: Vec<(str, i64)> = []
+    for e in std.sys.Fs.list(parent)? {
+        let .Ok(st) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(parent, e.name))) else { continue }
+        if st.kind is .Dir { found.push((e.name.clone(), st.modified.ns)) }
+    }
+    found.sort_by { a, b => b.1.cmp(a.1).then(a.0.cmp(b.0)) }
+    [f.0.clone() for f in found]
 }
 
 priv fn not_blank(k: Option<str>) -> Option<str> {

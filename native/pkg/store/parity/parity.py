@@ -328,6 +328,27 @@ def store_at(base):
     return root
 
 
+def recovers(base, name, damage):
+    root = base / "smallcast"
+    path = root / name
+    kept = [Path(f"{path}.damaged-{n}") for n in (1, 2)]
+    for n in range(2):
+        path.write_bytes(damage((json.dumps(STORE[name][0])).encode()))
+        damaged = path.read_bytes()
+        others = {k: v for k, v in files(root).items() if k != name}
+        ask = "damaged" if name == "config.json" else "clip_damaged"
+        done, _ = run(BLOOD, base, [{"op": ask}, {"op": "items"}])
+        told, items = (json.loads(line) for line in done.stdout.splitlines())
+        check(told["path"] == str(path) and told["kept_as"] == str(kept[n]) and told["why"], f"{name}: told {told}")
+        check(items["snippets"][0]["id"] == "s" and items["quicklinks"][0]["id"] == "q", f"{name}: items vanished: {items}")
+        after = files(root)
+        check(kept[n].read_bytes() == damaged and kept[n].stat().st_mode & 0o777 == 0o600, f"{name}: the damaged file was not kept")
+        check(others.items() <= after.items(), f"{name}: another file changed")
+        check(results_of(BLOOD, base, [{"op": ask}]) == [None], f"{name}: told again")
+    results = results_of(BLOOD, base, STORE[name][1])
+    check({"error": True} not in results, f"{name}: {results}")
+
+
 def refuses(base, name, options=None):
     root = base / "smallcast"
     before = files(root)
@@ -342,7 +363,10 @@ def broken_file(base, damage):
         for side in ours, theirs:
             path = store_at(side) / name
             path.write_bytes(damage(path.read_bytes()))
-        refuses(ours, name)
+        if name in RUST_REPLACES:
+            recovers(ours, name, damage)
+        else:
+            refuses(ours, name)
         damaged = (theirs / "smallcast" / name).read_bytes()
         results = results_of(RUST, theirs, STORE[name][1])
         kept = (theirs / "smallcast" / name).read_bytes() == damaged
@@ -484,6 +508,19 @@ def cut_event_line(base):
     check(counts == {"b": 2, "r": 1}, f"events counted: {counts}")
 
 
+def missing_config(base):
+    found = {}
+    for side, program in ("b", BLOOD), ("r", RUST):
+        root = store_at(base / side)
+        (root / "config.json").unlink()
+        (root / "workspaces/a").mkdir()
+        (root / "workspaces/gone").symlink_to("nowhere")
+        os.utime(root / "workspaces/a", (0, 0))
+        config, items = results_of(program, base / side, [{"op": "config"}, {"op": "items"}])
+        found[side] = ([w["id"] for w in config["workspaces"]], config["active_workspace"], len(items["snippets"]))
+    check(found == {"b": (["w", "a"], "w", 1), "r": (["personal"], "personal", 0)}, f"{found}")
+
+
 def rev_at_maximum(base):
     top = 2**64 - 1
     ops = [{"op": "update_snippet", "id": "s", "name": "x"}, {"op": "delete_snippet", "id": "s"}]
@@ -526,7 +563,7 @@ def too_large_setting(base):
     over, kept, limit = results_of(BLOOD, base, [{"op": "set_config", "auto_interval_min": n} for n in (2**32,)] + [{"op": "config"}, {"op": "set_config", "auto_interval_min": 2**32 - 1}])
     check(over == {"error": True} and kept["backup"]["auto_interval_min"] == 10, f"{over} {kept}")
     check(limit["backup"]["auto_interval_min"] == 2**32 - 1 and files(root) != before, f"{limit}")
-    check(results_of(BLOOD, base, [{"op": "config"}]) == [limit], "a saved config could not be read")
+    check(results_of(BLOOD, base, [{"op": "damaged"}, {"op": "config"}]) == [None, limit], "a saved config could not be read")
 
 
 EXPORT = [{"name": "s", "text": "t"}, {"name": "q", "url": "u" * 9000}]
@@ -585,7 +622,7 @@ def modes(base):
 
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
-    killed_mid_write, disk_full, two_writers, cut_event_line, rev_at_maximum, append_on_full_disk, unreadable_event_line,
+    killed_mid_write, disk_full, two_writers, cut_event_line, missing_config, rev_at_maximum, append_on_full_disk, unreadable_event_line,
     too_large_setting, import_on_full_disk, import_beside_locked_file, modes,
 ]
 
