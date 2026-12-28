@@ -7,6 +7,7 @@ const APPS_FOUND: u32 = 0x5004
 const MENU_OPEN: i32 = 1
 pub const SHORTCUT: u32 = 1
 const SPACE_KEY: u32 = 49
+const REST_MS: u64 = 1000
 const CLICK_GRACE_NS: u64 = 250_000_000
 
 pub struct Panel {
@@ -17,13 +18,14 @@ pub struct Panel {
     events: buf<ui.engine.HostEvent>
     blurred_ns: u64 = 0
     animating: bool = false
+    pub spare: bool = true
 }
 
 pub fn Panel.create() -> Panel needs { ui.WindowHost, NativeSys } {
     NativeSys.make_app()
     let p = Panel {
         window: ui.Window.open(WIDTH, HEIGHT, "smallcast blood", .Dark, .FloatingPanel { start_hidden: true })
-        scene: ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+        scene: ui.Scene.open<Msg>(128, WIDTH, HEIGHT)
         events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     }
     NativeSys.prepare_panel(p.window.host_handle())
@@ -55,16 +57,23 @@ priv fn Panel.follow_look(mut p: Panel) needs { ui.WindowHost, NativeSys } {
     p.scene.invalidate()
 }
 
-pub fn Panel.render(mut p: Panel) needs { ui.WindowHost } {
+priv fn Panel.restore_surfaces(mut p: Panel) needs { NativeSys } {
+    if p.spare { return }
+    NativeSys.restore_surfaces(p.window.host_handle())
+    p.spare = true
+}
+
+pub fn Panel.render(mut p: Panel) needs { ui.WindowHost, NativeSys } {
     let kind = p.scene.step_host_with(p.palette, mut p.window, draw)
     let animating = p.scene.wants_frame()
     if !(kind is .Idle) || p.window.has_pending_submit() || animating != p.animating {
+        p.restore_surfaces()
         let _ = p.window.present(mut p.scene, kind, animating)
     }
     p.animating = animating
 }
 
-priv fn Panel.show(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost } {
+priv fn Panel.show(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost, NativeSys } {
     if p.window.display_at_pointer() is .Some(display) {
         let area = std.simd.f32x4.to_array(display.frame)
         let _ = p.window.set_panel_origin(area[0] + (area[2] - WIDTH) / 2.0, area[1] + (area[3] - HEIGHT) / 2.0)
@@ -82,7 +91,7 @@ priv fn Panel.hide(mut p: Panel) needs { ui.WindowHost } {
     p.send(.Reset)
 }
 
-priv fn Panel.toggle(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost } {
+priv fn Panel.toggle(mut p: Panel, asks: std.sync.Channel<()>) needs { ui.WindowHost, NativeSys } {
     if p.shown { p.hide() } else { p.show(asks) }
 }
 
@@ -125,10 +134,16 @@ priv fn Panel.handle(mut p: Panel, ev: ui.engine.HostEvent, asks: std.sync.Chann
 }
 
 pub fn Panel.turn(mut p: Panel, asks: std.sync.Channel<()>, finds: std.sync.Channel<Vec<App>>, wait_ms: u64) -> bool needs { ui.WindowHost, NativeSys, Launcher } {
-    let count = p.window.poll_window(wait_ms, mut std.buf.slice_mut<ui.engine.HostEvent>(mut p.events, 0, 32), mut p.scene, ui.OutlineText {})
+    if p.shown { p.restore_surfaces() }
+    let resting = p.spare && !p.shown
+    let count = p.window.poll_window(if resting { std.num.min(wait_ms, REST_MS) } else { wait_ms }, mut std.buf.slice_mut<ui.engine.HostEvent>(mut p.events, 0, 32), mut p.scene, ui.OutlineText {})
     for i in 0..count {
         if !p.handle(p.events.get(i), asks, finds) { return false }
     }
     p.render()
+    if resting && count == 0 && !p.window.has_pending_submit() {
+        NativeSys.drop_spare_surfaces(p.window.host_handle())
+        p.spare = false
+    }
     true
 }

@@ -10,7 +10,7 @@ Package {
         macos: Link {
             c_sources: ["keys.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Carbon"]
+            frameworks: ["AppKit", "Carbon", "UniformTypeIdentifiers"]
         }
     }
 }

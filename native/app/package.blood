@@ -10,7 +10,7 @@ Package {
         macos: Link {
             c_sources: ["mac/native.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation"]
+            frameworks: ["AppKit", "Foundation", "QuartzCore"]
         }
     }
 }

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
@@ -63,6 +64,35 @@ void sc_prepare_panel(uint64_t host) {
     watcher = [Watcher new];
     watcher.host = host;
     [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+}
+
+static CAMetalLayer *surface(NSView *view) {
+    if ([view.layer isKindOfClass:CAMetalLayer.class]) return (CAMetalLayer *)view.layer;
+    for (NSView *child in view.subviews) {
+        CAMetalLayer *found = surface(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static CAMetalLayer *panel_surface(uint64_t host) { return surface(((__bridge NSWindow *)blood_mac_nswindow(host)).contentView); }
+
+// Only one: the panel's picture keeps a surface, so taking all three can block for a full second.
+void sc_drop_spare_surfaces(uint64_t host) {
+    @autoreleasepool {
+        CAMetalLayer *layer = panel_surface(host);
+        layer.drawableSize = CGSizeMake(1, 1);
+        [layer nextDrawable];
+    }
+}
+
+void sc_restore_surfaces(uint64_t host) {
+    @autoreleasepool {
+        CAMetalLayer *layer = panel_surface(host);
+        CGFloat scale = layer.contentsScale;
+        layer.drawableSize = CGSizeMake(round(layer.bounds.size.width * scale), round(layer.bounds.size.height * scale));
+        [layer nextDrawable];
+    }
 }
 
 static NSMenuItem *entry(NSString *title, SEL action, NSString *key, NSInteger tag) {

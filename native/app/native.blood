@@ -4,6 +4,8 @@ pub shareable extern service NativeSys {
     fn make_app() = "sc_make_app"
     fn is_light() -> i32 = "sc_is_light"
     fn prepare_panel(host: u64) = "sc_prepare_panel"
+    fn drop_spare_surfaces(host: u64) = "sc_drop_spare_surfaces"
+    fn restore_surfaces(host: u64) = "sc_restore_surfaces"
     fn add_status_item() = "sc_add_status_item"
     fn open_app(path: [u8]) = "sc_open_app"
     fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
