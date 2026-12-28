@@ -1,0 +1,9 @@
+namespace smallcast
+
+pub const CLIPBOARD_SHORTCUT: u32 = 2
+const V_KEY: u32 = 9
+
+// Becomes Command Shift V once the old app, which holds that, is gone.
+pub fn take_clipboard_shortcut(mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    window.register_hotkey(CLIPBOARD_SHORTCUT, V_KEY, ui.Mods { ctrl: true, opt: true })
+}

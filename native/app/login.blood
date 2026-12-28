@@ -1,0 +1,20 @@
+namespace smallcast
+
+@derive(Copy, Eq)
+pub enum LoginItem { Off, On, NeedsApproval }
+
+pub struct LoginRefused { pub why: str }
+
+pub fn login_item() -> LoginItem needs { NativeSys } {
+    match NativeSys.login_status() {
+        1 => .On
+        2 => .NeedsApproval
+        _ => .Off
+    }
+}
+
+pub fn set_login_item(on: bool) needs { NativeSys } fails { LoginRefused } {
+    let why = std.buf.filled<u8>(512, 0)
+    let length = NativeSys.set_login(if on { 1 } else { 0 }, mut std.buf.slice_mut<u8>(mut why, 0, 512))
+    if length >= 0 { fail LoginRefused { why: std.text.from_utf8_slice(std.buf.slice<u8>(why, 0, length.to_u64())) ?? "" } }
+}

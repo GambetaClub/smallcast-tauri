@@ -8,9 +8,9 @@ Package {
     ffi: Ffi {
         symbols: ["blood_ui_post_event", "sc_*"]
         macos: Link {
-            c_sources: ["mac/native.m"]
+            c_sources: ["mac/native.m", "mac/pasteboard.m", "mac/paste.m", "mac/thumbnail.m", "mac/drag.m", "mac/question.m", "mac/login.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation", "QuartzCore"]
+            frameworks: ["Accelerate", "AppKit", "Carbon", "Foundation", "ImageIO", "QuartzCore", "ServiceManagement", "UniformTypeIdentifiers"]
         }
     }
 }

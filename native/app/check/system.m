@@ -1,0 +1,151 @@
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <ServiceManagement/ServiceManagement.h>
+#import <crt_externs.h>
+#import <dlfcn.h>
+#import <libproc.h>
+#import <objc/runtime.h>
+
+extern int32_t sc_key_for_v(TISInputSourceRef keyboard);
+extern CGEventRef sc_command_key(int32_t key, bool down);
+
+static NSPasteboard *own;
+static NSArray<NSDraggingItem *> *dragged;
+static NSEvent *pull;
+static id<NSDraggingSource> source;
+static int asked_login = -1;
+static NSPasteboard *(*general)(id, SEL);
+
+static void stand_in(Class class, SEL name, id block) { method_setImplementation(class_getInstanceMethod(class, name), imp_implementationWithBlock(block)); }
+
+static void nothing(void) {}
+
+// AppKit asks for it itself at every key, without reading it.
+static NSPasteboard *guarded_general(id self, SEL name) {
+    Dl_info from;
+    if (dladdr(__builtin_return_address(0), &from) && from.dli_fbase != _NSGetMachExecuteHeader()) return general(self, name);
+    fprintf(stderr, "check: the app asked for the user's own pasteboard\n");
+    exit(1);
+}
+
+// Nothing in a check may reach the user's clipboard, login items, screen or mouse, not even by mistake.
+void ck_guard(void) {
+    general = (void *)method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)), (IMP)guarded_general);
+    stand_in(SMAppService.class, @selector(registerAndReturnError:), ^BOOL(__unused id self, __unused NSError **error) {
+        asked_login = 1;
+        return YES;
+    });
+    stand_in(SMAppService.class, @selector(unregisterAndReturnError:), ^BOOL(__unused id self, NSError **error) {
+        asked_login = 0;
+        *error = [NSError errorWithDomain:@"check" code:1 userInfo:@{ NSLocalizedDescriptionKey : @"Not allowed – ask someone" }];
+        return NO;
+    });
+    stand_in(NSView.class, @selector(beginDraggingSessionWithItems:event:source:), ^id(__unused id self, NSArray *items, NSEvent *event, id from) {
+        dragged = items;
+        pull = event;
+        source = from;
+        return nil;
+    });
+    Class window = [NSAlert new].window.class;
+    for (NSString *name in @[ @"makeKeyAndOrderFront:", @"orderFront:", @"orderFrontRegardless" ]) class_replaceMethod(window, NSSelectorFromString(name), (IMP)nothing, "v@:@");
+}
+
+uint64_t ck_board(uint8_t *name, size_t room) {
+    if (!own) own = [NSPasteboard pasteboardWithUniqueName];
+    NSUInteger used = 0;
+    [own.name getBytes:name maxLength:room usedLength:&used encoding:NSUTF8StringEncoding options:0 range:NSMakeRange(0, own.name.length) remainingRange:NULL];
+    return used;
+}
+
+void ck_release_board(void) { [own releaseGlobally]; }
+
+int32_t ck_login_asked(void) { return asked_login; }
+
+int32_t ck_shortcut_taken(uint32_t key, uint32_t carbon) {
+    EventHotKeyRef ref = NULL;
+    OSStatus status = RegisterEventHotKey(key, carbon, (EventHotKeyID){ 'chck', 1 }, GetApplicationEventTarget(), 0, &ref);
+    if (ref) UnregisterEventHotKey(ref);
+    return status == eventHotKeyExistsErr;
+}
+
+static TISInputSourceRef keyboard(NSString *name) {
+    NSArray *found = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)@{ (__bridge NSString *)kTISPropertyInputSourceID : [@"com.apple.keylayout." stringByAppendingString:name] }, true));
+    return (TISInputSourceRef)CFBridgingRetain(found.firstObject);
+}
+
+int32_t ck_v_key(const uint8_t *bytes, size_t length) {
+    @autoreleasepool {
+        TISInputSourceRef layout = keyboard([[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding]);
+        if (!layout) return -2;
+        int32_t key = sc_key_for_v(layout);
+        CFRelease(layout);
+        return key;
+    }
+}
+
+int32_t ck_is_command_v(int32_t down) {
+    @autoreleasepool {
+        CGEventRef made = sc_command_key(kVK_ANSI_V, down);
+        NSEvent *event = [NSEvent eventWithCGEvent:made];
+        CFRelease(made);
+        NSEventModifierFlags held = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+        return event.type == (down ? NSEventTypeKeyDown : NSEventTypeKeyUp) && event.keyCode == kVK_ANSI_V && held == NSEventModifierFlagCommand;
+    }
+}
+
+int32_t ck_drag_is_right(void) {
+    if (dragged.count != 1 || pull.type != NSEventTypeLeftMouseDragged) return 0;
+    [own clearContents];
+    [own writeObjects:@[ (id<NSPasteboardWriting>)dragged[0].item ]];
+    BOOL copies = YES;
+    for (NSNumber *where in @[ @(NSDraggingContextOutsideApplication), @(NSDraggingContextWithinApplication) ])
+        copies &= [source draggingSession:(id)NSNull.null sourceOperationMaskForDraggingContext:where.integerValue] == NSDragOperationCopy;
+    return copies && dragged[0].imageComponents.count > 0;
+}
+
+void ck_drop(int32_t taken) { [source draggingSession:(id)NSNull.null endedAtPoint:NSZeroPoint operation:taken ? NSDragOperationCopy : NSDragOperationNone]; }
+
+static NSWindow *question(void) {
+    for (NSWindow *window in NSApp.windows)
+        if ([window isKindOfClass:NSPanel.class] && window.level == NSModalPanelWindowLevel) return window;
+    return nil;
+}
+
+static NSButton *button(NSView *view, NSString *title) {
+    if ([view isKindOfClass:NSButton.class] && [((NSButton *)view).title isEqualToString:title]) return (NSButton *)view;
+    for (NSView *child in view.subviews) {
+        NSButton *found = button(child, title);
+        if (found) return found;
+    }
+    return nil;
+}
+
+int32_t ck_click(const uint8_t *bytes, size_t length) {
+    @autoreleasepool {
+        NSButton *found = button(question().contentView, [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding]);
+        [found performClick:nil];
+        return found != nil;
+    }
+}
+
+int32_t ck_is_asking(void) {
+    @autoreleasepool {
+        return question() != nil;
+    }
+}
+
+void ck_type_answer(uint32_t code, uint32_t character) {
+    @autoreleasepool {
+        unichar one = (unichar)character;
+        NSString *text = [NSString stringWithCharacters:&one length:1];
+        for (NSNumber *type in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
+            [question() sendEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:question().windowNumber
+                                                      context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:(unsigned short)code]];
+    }
+}
+
+uint64_t ck_wakeups(void) {
+    struct rusage_info_v4 used;
+    proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&used);
+    return used.ri_interrupt_wkups;
+}

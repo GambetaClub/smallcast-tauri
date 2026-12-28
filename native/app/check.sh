@@ -9,10 +9,17 @@ for source in hidden.m hidden_proof.swift; do
 done
 mkdir -p "$build"
 cd "$app"
-blood build --release smallcast.main -o build/smallcast-blood
-blood build --release smallcast.check.main -o build/check
+blood build --release smallcast.main -o build/smallcast-blood &
+# A store of its own: of two builds in one store, the later stops the earlier.
+blood --db "$build/store" build --release smallcast.check.main -o build/check
+wait $!
 clang -O2 -fobjc-arc -Wall -Werror -dynamiclib -framework AppKit -o "$build/hidden.dylib" "$kit/hidden.m"
 [ "$build/hidden-proof" -nt "$kit/hidden_proof.swift" ] || swiftc -suppress-warnings -O -o "$build/hidden-proof" "$kit/hidden_proof.swift"
+if [ ! "$build/other" -nt check/other.swift ]; then
+  swiftc -O -o "$build/other" check/other.swift
+  mkdir -p "$build/pictures"
+  "$build/other" pictures "$build/pictures"
+fi
 
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
@@ -25,4 +32,4 @@ case $said in
 *"already running"*) echo "ok    a second copy is refused" ;;
 *) echo "FAIL  a second copy ended for another reason: $said" >&2; exit 1 ;;
 esac
-"$build/hidden-proof" env HOME="$home" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
+"$build/hidden-proof" env HOME="$home" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"

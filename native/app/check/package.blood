@@ -8,9 +8,9 @@ Package {
     ffi: Ffi {
         symbols: ["ck_*"]
         macos: Link {
-            c_sources: ["keys.m"]
+            c_sources: ["keys.m", "system.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Carbon", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "Carbon", "ServiceManagement", "UniformTypeIdentifiers"]
         }
     }
 }

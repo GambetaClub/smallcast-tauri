@@ -19,7 +19,7 @@ priv layer smallcast.Launcher.Recorder(opened: view Mutex<Vec<str>>): smallcast.
     fn open(path: str) { opened.with { list => list.push(path.clone()) } }
 }
 
-priv struct Rig {
+pub struct Rig {
     panel: smallcast.Panel
     failed: u64 = 0
 }
@@ -43,7 +43,7 @@ priv fn name_of(p: smallcast.Panel, row: u64) -> str {
     match p.palette.row(row) { .Some(app) => app.name.clone(), .None => "nothing" }
 }
 
-priv fn Rig.expect(
+pub fn Rig.expect(
     mut r: Rig,
     asks: std.sync.Channel<()>,
     finds: std.sync.Channel<Vec<smallcast.App>>,
@@ -196,7 +196,7 @@ priv fn measure(
     mut r: Rig,
     asks: std.sync.Channel<()>,
     finds: std.sync.Channel<Vec<smallcast.App>>,
-) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
+) needs { Keys, Mac, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
     weigh("at the start")
     r.expect(asks, finds, "the apps are found") { p => p.palette.apps.len() > 0 }
     weigh("with the apps found")
@@ -253,6 +253,7 @@ priv fn measure(
     while r.panel.shown { let _ = r.panel.turn(asks, finds, 100) }
     std.sys.Stdio.eprintln("HIDDEN")
     rest(mut r, asks, finds, "hidden and idle", 30)
+    watching(mut r, asks, finds)
     icons(mut r, asks, finds)
 }
 
@@ -262,9 +263,10 @@ priv fn rest(
     finds: std.sync.Channel<Vec<smallcast.App>>,
     what: str,
     seconds: u64,
-) needs { Keys, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
+) needs { Keys, Mac, ui.WindowHost, smallcast.NativeSys, smallcast.Launcher, std.sys.Clock, std.sys.Stdio } {
     let began = std.sys.Clock.now()
     let cpu = Keys.cpu_ns()
+    let wakeups = Mac.wakeups()
     let turns: u64 = 0
     loop {
         let spent = (std.sys.Clock.now() - began) / 1_000_000
@@ -273,12 +275,12 @@ priv fn rest(
         turns += 1
     }
     weigh(what)
-    std.sys.Stdio.eprintln("$what: ${(Keys.cpu_ns() - cpu) / 1000} us of CPU in $seconds s, $turns turns")
+    std.sys.Stdio.eprintln("$what: ${(Keys.cpu_ns() - cpu) / 1000} us of CPU in $seconds s, $turns turns, ${Mac.wakeups() - wakeups} wakeups")
 }
 
 pub fn main() -> u8 {
     let opened: Mutex<Vec<str>> = Mutex.new([])
-    let failed = provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, smallcast.NativeSys, Keys, smallcast.Launcher.Recorder(opened) } {
+    let failed = provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, smallcast.NativeSys, Keys, Mac, smallcast.Launcher.Recorder(opened) } {
         let rig = Rig { panel: smallcast.Panel.create() }
         if !rig.panel.take_shortcut() {
             std.sys.Stdio.eprintln("FAIL  Control+Option+Space is taken")
@@ -292,7 +294,13 @@ pub fn main() -> u8 {
         let _ = asks.try_send(())
         scope {
             let scan = fork { smallcast.scan_apps(asks, finds, host, home) }
-            if measuring { measure(mut rig, asks, finds) } else { script(mut rig, asks, finds, opened) }
+            if measuring {
+                measure(mut rig, asks, finds)
+                measure_system(mut rig)
+            } else {
+                script(mut rig, asks, finds, opened)
+                system_functions(mut rig, asks, finds)
+            }
             asks.close()
             std.tasks.Task.join_ok(move scan)
         }

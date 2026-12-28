@@ -1,0 +1,30 @@
+namespace smallcast
+
+pub const COPIED: u32 = 0x5005
+
+// The empty name is the user's own clipboard; the checks use others.
+pub struct Pasteboard { pub name: str = "" }
+
+pub struct NotCopied { pub path: str }
+
+// The text already there counts as a copy too. Each `COPIED` event stands for one `take_copy`.
+pub fn Pasteboard.watch(p: Pasteboard, host: u64) needs { NativeSys } {
+    NativeSys.watch_pasteboard(std.bytes.of_str(p.name), host, COPIED.to_u64())
+}
+
+pub fn take_copy() -> Option<str> needs { NativeSys } {
+    let length = NativeSys.copy_length()
+    if length == 0 { return .None }
+    let text = std.buf.filled<u8>(length, 0)
+    NativeSys.take_copy(mut std.buf.slice_mut<u8>(mut text, 0, length))
+    (try std.text.from_utf8_slice(std.buf.slice<u8>(text, 0, length))).ok()
+}
+
+pub fn Pasteboard.copy_text(p: Pasteboard, text: str) needs { NativeSys } {
+    NativeSys.copy_text(std.bytes.of_str(p.name), std.bytes.of_str(text))
+}
+
+// Reads the file, so never on the main thread. A file that is no PNG or JPEG is copied as its path.
+pub fn Pasteboard.copy_picture(p: Pasteboard, path: str) needs { NativeSys } fails { NotCopied } {
+    if NativeSys.copy_picture(std.bytes.of_str(p.name), std.bytes.of_str(path)) == 0 { fail NotCopied { path: path.clone() } }
+}

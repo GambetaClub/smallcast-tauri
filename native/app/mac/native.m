@@ -1,8 +1,5 @@
-#import <AppKit/AppKit.h>
+#import "native.h"
 #import <QuartzCore/QuartzCore.h>
-
-extern void *blood_mac_nswindow(uint64_t host);
-extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 
 enum { LOOK_CHANGED = 0x5001, STATUS_CLICKED, MENU_PICKED };
 enum { MENU_OPEN = 1, MENU_QUIT = 2 };
@@ -122,7 +119,7 @@ void sc_add_status_item(void) {
 }
 
 void sc_open_app(const uint8_t *path, size_t length) {
-    NSString *file = [[NSString alloc] initWithBytes:path length:length encoding:NSUTF8StringEncoding];
+    NSString *file = sc_string(path, length);
     [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:file]
                                         configuration:NSWorkspaceOpenConfiguration.configuration
                                     completionHandler:^(__unused NSRunningApplication *app, NSError *error) {

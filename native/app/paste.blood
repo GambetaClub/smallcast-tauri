@@ -1,0 +1,17 @@
+namespace smallcast
+
+@derive(Copy, Eq)
+pub enum PasteError { NotAllowed, NoKey }
+
+pub fn can_paste() -> bool needs { NativeSys } { NativeSys.can_paste() != 0 }
+
+pub fn ask_to_paste() needs { NativeSys } { NativeSys.ask_to_paste() }
+
+// Hide the panel first, or the keys go to the panel.
+pub fn paste() needs { NativeSys } fails { PasteError } {
+    match NativeSys.paste() {
+        0 => ()
+        1 => fail .NotAllowed
+        _ => fail .NoKey
+    }
+}
