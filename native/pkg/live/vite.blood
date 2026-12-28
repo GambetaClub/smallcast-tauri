@@ -1,0 +1,67 @@
+namespace live
+
+pub struct ViteServer {
+    pub pid: i32,
+    pub port: u16,
+    pub host: str,
+    pub url: str,
+    pub cwd: str,
+    pub project: str,
+    pub command: str,
+    pub elapsed: str,
+    pub git: GitInfo,
+}
+
+/// Running Vite servers, one entry for each port, newest first.
+pub fn list_vite() -> Vec<ViteServer> needs { Programs } {
+    let procs: Vec<Proc> = []
+    for line in lines_of("ps", ["-axo", "pid=,etime=,comm=,args="], 3) {
+        if parse_ps_line(line, false) is .Some(p) { if is_vite(p) { procs.push(p) } }
+    }
+    if procs.is_empty() { return [] }
+    let listeners = tcp_listeners()
+    let out: Vec<ViteServer> = []
+    for p in procs {
+        let cwd = cwd_of(p.pid)
+        let git = git_info(cwd)
+        for l in listeners {
+            if l.pid != p.pid { continue }
+            out.push(ViteServer {
+                pid: p.pid, port: l.port, host: l.host.clone(), url: "http://${l.host}:${l.port}", cwd: cwd.clone(),
+                project: last_part(cwd), command: p.args.clone(), elapsed: p.etime.clone(), git: git.clone(),
+            })
+        }
+    }
+    out.sort_by { a, b => elapsed_seconds(a.elapsed).cmp(elapsed_seconds(b.elapsed)) }
+    out
+}
+
+priv fn is_vite(p: Proc) -> bool {
+    program_of(p) == "vite" || p.args.contains("/vite/bin/vite.js") || p.args.contains("/vite/dist/node/cli.js")
+        || p.args.contains("/.bin/vite") || p.args.contains("/.pnpm/vite@") || p.args.contains("/node_modules/vite/")
+}
+
+priv struct Listener { pid: i32, host: str, port: u16 }
+
+priv fn tcp_listeners() -> Vec<Listener> needs { Programs } {
+    let out: Vec<Listener> = []
+    let seen = Set.new<(i32, u64)>()
+    let owner: Option<i32> = .None
+    for line in lines_of("lsof", ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn"], 3) {
+        if after(line, "p") is .Some(p) {
+            owner = parse_i32(p)
+            continue
+        }
+        let .Some(name) = after(line, "n") else { continue }
+        let .Some(pid) = owner else { continue }
+        let .Ok(colon) = try std.text.rfind(name, ":") else { continue }
+        let port = std.num.parse_u64(name[colon + 1..name.len()]) ?? std.u64.MAX
+        if port > 65535 || !seen.insert((pid, port)) { continue }
+        out.push(Listener { pid, host: dialled(name[0..colon].clone()), port: port.to_u16() })
+    }
+    out
+}
+
+priv fn dialled(address: str) -> str {
+    if one_of(["*", "0.0.0.0", "127.0.0.1", "[::]", "[::1]", "::", "::1"], address) { "localhost" } else { address.clone() }
+}

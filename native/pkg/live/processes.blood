@@ -1,0 +1,59 @@
+namespace live
+
+priv struct Proc { pid: i32, ppid: i32, etime: str, tty: str, comm: str, args: str }
+
+// macOS cuts `comm` to this many bytes when another column follows it.
+priv const COMM_WIDTH: u64 = 16
+
+priv fn parse_ps_line(line: str, with_parent: bool) -> Option<Proc> {
+    let (pid, rest) = split_field(line)?
+    let (ppid, rest) = if with_parent { split_field(rest)? } else { ("0", rest) }
+    let (etime, rest) = split_field(rest)?
+    let (tty, rest) = if with_parent { split_field(rest)? } else { ("", rest) }
+    let (comm, args) = split_field(rest)?
+    .Some(Proc { pid: parse_i32(pid)?, ppid: parse_i32(ppid)?, etime, tty, comm, args })
+}
+
+priv fn split_field(line: str) -> Option<(str, str)> {
+    let s = trim_start(line)
+    let end = word_end(s)?
+    .Some((s[0..end].clone(), trim_start(s[end..s.len()]).to_owned()))
+}
+
+priv fn parse_i32(s: str) -> Option<i32> {
+    let n = std.num.parse_i64(s) catch { std.Malformed { .. } | std.Overflow {} => { return .None } }
+    if n >= std.i32.MIN.to_i64() && n <= std.i32.MAX.to_i64() { .Some(n.to_i32()) } else { .None }
+}
+
+priv fn program_of(p: Proc) -> str {
+    if p.comm.len() >= COMM_WIDTH && p.args.starts_with(p.comm) {
+        last_part(first_word(p.args).to_owned())
+    } else {
+        last_part(p.comm)
+    }
+}
+
+priv fn cwd_of(pid: i32) -> str needs { Programs } {
+    for line in lines_of("lsof", ["-a", "-d", "cwd", "-p", "$pid", "-F", "n"], 2) {
+        if after(line, "n") is .Some(path) { return path.to_owned() }
+    }
+    ""
+}
+
+// `[[days-]hours:]minutes:seconds`
+priv fn elapsed_seconds(etime: str) -> u64 {
+    let days = 0u64
+    let rest = etime.clone()
+    if (try etime.find("-")) is .Ok(at) {
+        days = count(etime[0..at])
+        rest = etime[at + 1..etime.len()].clone()
+    }
+    let parts = rest.split(":")
+    if parts.len() < 2 || parts.len() > 3 { parts = ["0", "0"] }
+    let total = days
+    if parts.len() == 2 { parts = ["0", parts[0].clone(), parts[1].clone()] }
+    for (part, size) in [(count(parts[0]), 24u64), (count(parts[1]), 60), (count(parts[2]), 60)] {
+        total = std.u64.saturating_add(std.u64.saturating_mul(total, size), part)
+    }
+    total
+}

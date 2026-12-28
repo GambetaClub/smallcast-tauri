@@ -1,0 +1,134 @@
+namespace live
+
+@derive(Copy, std.Eq)
+pub enum Terminal { ITerm2, Terminal, Warp, Ghostty, WezTerm, Kitty, Alacritty, Hyper, Unknown }
+
+pub struct Agent {
+    pub pid: i32,
+    pub cwd: str,
+    pub project: str,
+    pub tty: str,
+    pub command: str,
+    pub elapsed: str,
+    pub terminal: Terminal,
+    pub git: GitInfo,
+}
+
+/// Running Claude CLI sessions, newest first.
+pub fn list_agents() -> Vec<Agent> needs { Programs } {
+    let procs: Vec<Proc> = []
+    for line in lines_of("ps", ["-axo", "pid=,ppid=,etime=,tty=,comm=,args="], 3) {
+        if parse_ps_line(line, true) is .Some(p) { procs.push(p) }
+    }
+    let by_pid = Map.new<i32, u64>()
+    for i in 0..procs.len() { by_pid.insert(procs[i].pid, i) }
+    let out: Vec<Agent> = []
+    for p in procs {
+        if !is_claude(p) { continue }
+        let cwd = cwd_of(p.pid)
+        out.push(Agent {
+            pid: p.pid,
+            project: last_part(cwd),
+            tty: if p.tty == "??" { "" } else { "/dev/${p.tty}" },
+            command: p.args.clone(),
+            elapsed: p.etime.clone(),
+            terminal: terminal_of(procs, by_pid, p.pid),
+            git: git_info(cwd),
+            cwd,
+        })
+    }
+    out.sort_by { a, b => elapsed_seconds(a.elapsed).cmp(elapsed_seconds(b.elapsed)) }
+    out
+}
+
+priv fn is_claude(p: Proc) -> bool {
+    program_of(p) == "claude" || p.args.contains("/claude/cli") || p.args.contains("claude-code") || p.args.contains("/bin/claude")
+        || last_part(first_word(p.args).to_owned()) == "claude"
+}
+
+priv fn terminal_of(procs: Vec<Proc>, by_pid: Map<i32, u64>, start: i32) -> Terminal {
+    let pid = start
+    for _ in 0..20 {
+        let .Some(i) = by_pid.lookup(pid) else { break }
+        let found = classify(program_of(procs[i]))
+        if found != .Unknown { return found }
+        if procs[i].ppid <= 1 { break }
+        pid = procs[i].ppid
+    }
+    .Unknown
+}
+
+priv fn classify(program: str) -> Terminal {
+    let name = std.text.lower(program)
+    if name.contains("iterm") { return .ITerm2 }
+    if name == "terminal" { return .Terminal }
+    if name.contains("warp") { return .Warp }
+    if name.contains("ghostty") { return .Ghostty }
+    if name.contains("wezterm") { return .WezTerm }
+    if name.contains("kitty") { return .Kitty }
+    if name.contains("alacritty") { return .Alacritty }
+    if name.contains("hyper") { return .Hyper }
+    .Unknown
+}
+
+pub fn Terminal.app(t: Terminal) -> str {
+    match t {
+        .ITerm2 => "iTerm2",
+        .Terminal => "Terminal",
+        .Warp => "Warp",
+        .Ghostty => "Ghostty",
+        .WezTerm => "WezTerm",
+        .Kitty => "Kitty",
+        .Alacritty => "Alacritty",
+        .Hyper => "Hyper",
+        .Unknown => "Unknown",
+    }
+}
+
+/// Brings the agent's tab forward, or just its app when the tab cannot be found.
+pub fn activate(terminal: Terminal, tty: str) -> Vec<Action> {
+    let app = open(["-a", if terminal is .Unknown { "Terminal" } else { terminal.app() }])
+    if !is_tty(tty) { return [app] }
+    match terminal {
+        .ITerm2 => [osascript(select_iterm(tty)), app],
+        .Terminal => [osascript(select_terminal(tty)), app],
+        _ => [app],
+    }
+}
+
+priv fn is_tty(tty: str) -> bool {
+    let .Some(name) = after(tty, "/dev/") else { return false }
+    is_plain(name, "")
+}
+
+priv fn select_iterm(tty: str) -> str {
+    r#"tell application "iTerm2"
+  activate
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        if tty of s is "{tty}" then
+          tell w to select
+          select t
+          return
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell"#.replace("{tty}", tty)
+}
+
+priv fn select_terminal(tty: str) -> str {
+    r#"tell application "Terminal"
+  activate
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is "{tty}" then
+        set selected of t to true
+        set frontmost of w to true
+        return
+      end if
+    end repeat
+  end repeat
+end tell"#.replace("{tty}", tty)
+}

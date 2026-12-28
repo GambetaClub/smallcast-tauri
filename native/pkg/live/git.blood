@@ -1,0 +1,18 @@
+namespace live
+
+pub struct GitInfo { pub is_repo: bool = false, pub branch: Option<str> = Option.None, pub dirty: bool = false }
+
+pub fn git_info(dir: str) -> GitInfo needs { Programs } {
+    if dir.is_empty() { return GitInfo {} }
+    let out = output_of("git", ["-C", dir.clone(), "-c", "color.ui=never", "status", "-b", "--porcelain=v2"], 3)
+    let .Some(bytes) = out else { return GitInfo {} }
+    let info = GitInfo { is_repo: true }
+    for line in std.text.from_utf8_lossy(bytes).lines() {
+        if after(line, "# branch.head ") is .Some(name) {
+            if name != "(detached)" { info.branch = .Some(name.to_owned()) }
+        } else if !line.starts_with("#") {
+            info.dirty = true
+        }
+    }
+    info
+}

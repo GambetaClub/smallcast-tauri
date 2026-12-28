@@ -1,0 +1,44 @@
+namespace live
+
+@derive(Copy, std.Eq)
+pub enum SystemAction { Lock, Sleep, EmptyTrash, Restart, ShutDown, LogOut }
+
+pub struct BadTarget { pub target: str }
+
+pub fn system_action(a: SystemAction) -> Action {
+    match a {
+        .Lock => osascript(r#"tell application "System Events" to keystroke "q" using {control down, command down}"#),
+        .Sleep => Action { program: "pmset", args: ["sleepnow"], seconds: 8 },
+        .EmptyTrash => osascript(r#"tell application "Finder" to empty trash"#),
+        .Restart => osascript(r#"tell application "System Events" to restart"#),
+        .ShutDown => osascript(r#"tell application "System Events" to shut down"#),
+        .LogOut => osascript(r#"tell application "System Events" to log out"#),
+    }
+}
+
+/// Opens a web page. Only http and https: `open` would take `-a…` as an option and start any app.
+pub fn open_url(url: str) -> Action fails { BadTarget } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail BadTarget { target: url.clone() } }
+    open([url.clone()])
+}
+
+pub fn open_file(path: str) -> Action fails { BadTarget } { open([absolute(path)?]) }
+
+pub fn reveal_file(path: str) -> Action fails { BadTarget } { open(["-R", absolute(path)?]) }
+
+priv fn absolute(path: str) -> str fails { BadTarget } {
+    if !path.starts_with("/") { fail BadTarget { target: path.clone() } }
+    path.clone()
+}
+
+priv fn open(args: Vec<str>) -> Action { Action { program: "open", args: args.clone(), seconds: 5 } }
+
+priv fn osascript(script: str) -> Action { Action { program: "osascript", args: ["-e", script.clone()], seconds: 8 } }
+
+priv fn is_plain(s: str, also: str) -> bool {
+    for b in std.bytes.of_str(s) {
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !letter && !std.bytes.of_str(also).contains(b) { return false }
+    }
+    !s.is_empty()
+}
