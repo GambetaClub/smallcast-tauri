@@ -43,6 +43,7 @@ pub fn append_events(root: str, events: Vec<Event>) needs { std.sys.Fs } fails {
     }
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, PRIVATE_FILE)?
     defer std.sys.Fs.close(move fd)?
+    std.sys.set_file_mode(fd, PRIVATE_FILE)?
     let size = std.sys.Fs.size(fd)?
     errdefer std.sys.Fs.truncate(fd, size) ?? ()
     std.sys.Fs.write_all(fd, out)?

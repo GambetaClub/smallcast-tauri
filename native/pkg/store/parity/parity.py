@@ -529,10 +529,24 @@ def too_large_setting(base):
     check(results_of(BLOOD, base, [{"op": "config"}]) == [limit], "a saved config could not be read")
 
 
+def modes(base):
+    ops = [op for _, ops in STORE.values() for op in ops] + [{"op": "append", "events": [event(random.Random(1))]}]
+    results_of(BLOOD, base / "new", ops)
+    private(base / "new/smallcast")
+    root = store_at(base / "old")
+    (root / "analytics.jsonl").write_text("")
+    for p in [root, *root.rglob("*")]:
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    results_of(BLOOD, base / "old", ops)
+    for p in [root, *root.rglob("*")]:
+        want = 0o755 if p.is_dir() else 0o600
+        check(p.stat().st_mode & 0o777 == want, f"{p} has mode {p.stat().st_mode & 0o777:o}")
+
+
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
     killed_mid_write, disk_full, two_writers, cut_event_line, rev_at_maximum, append_on_full_disk, unreadable_event_line,
-    too_large_setting,
+    too_large_setting, modes,
 ]
 
 
