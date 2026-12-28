@@ -1,0 +1,249 @@
+namespace preferences
+
+pub struct Section { pub title: str, pub rows: Vec<Row> }
+
+pub struct Row {
+    pub title: str = "",
+    pub help: str = "",
+    pub tone: Tone = Tone.Dim,
+    pub trouble: str = "",
+    pub lines: Vec<Line> = [],
+    pub note: str = "",
+    pub controls: Vec<Control> = [],
+}
+
+@derive(Copy, Eq)
+pub enum Tone { Dim, Warning, Good }
+
+pub struct Line { pub name: str, pub value: str }
+
+pub enum Control {
+    Switch { label: str, on: bool, press: Input },
+    Field { label: str, text: str, placeholder: str, field: Field },
+    Button { label: str, look: ButtonLook, enabled: bool, hint: str = "", press: Input },
+}
+
+@derive(Copy, Eq)
+pub enum ButtonLook { Plain, Primary, Danger }
+
+pub const TITLE: str = "Preferences"
+pub const CLOSE_HINT: str = "esc to close"
+
+priv const STORE: str = "~/Library/Application Support/smallcast/"
+priv const REMOTE_EXAMPLE: str = "git@github.com:you/smallcast-backup.git"
+priv const FORCE_PUSH: str = "Force-push will OVERWRITE the remote with your local store. Other machines pushing to the same remote may lose data. Continue?"
+priv const FEATURES: [str; 7] = ["bias", "frequency", "recency", "time_of_day", "day_of_week", "same_session", "kind_prior"]
+
+pub fn Preferences.sections(p: Preferences, now_ms: u64) -> Vec<Section> {
+    let s = shown(p)
+    [
+        general(s), search(s), plugins(p, s), recommendations(p, s, now_ms), github(p, s), backup(p, s, now_ms), imports(p),
+        Section { title: "", rows: [Row { note: "Store: $STORE" }] },
+    ]
+}
+
+priv fn switch_row(s: Settings, switch: Switch, title: str, help: str) -> Row {
+    Row {
+        title: title.clone(), help: help.clone(),
+        controls: [.Switch { label: title.clone(), on: is_on(s, switch), press: .Flip(switch) }],
+    }
+}
+
+priv fn button(label: str, look: ButtonLook, enabled: bool, move press: Input) -> Control {
+    .Button { label: label.clone(), look, enabled, press }
+}
+
+priv fn general(s: Settings) -> Section {
+    Section { title: "General", rows: [
+        switch_row(s, .Login, "Launch at login", "Start smallcast automatically when you sign in."),
+        Row { title: "Global hotkey", help: "Press ⌘ Space anywhere to toggle the palette. Rebinding lands in a later release." },
+        switch_row(
+            s, .Updates, "Check for updates on launch",
+            "Pings the GitHub Releases endpoint each time smallcast starts. You can also run app.check_updates from the palette anytime.",
+        ),
+    ] }
+}
+
+priv fn search(s: Settings) -> Section {
+    Section { title: "Search", rows: [
+        switch_row(
+            s, .Snippets, "Include snippets in search",
+            "When off, snippets only show under the Search Snippets command. Useful if you have hundreds and they crowd the unfiltered list.",
+        ),
+        switch_row(
+            s, .Quicklinks, "Include quicklinks in search", "When off, quicklinks only show under the Search Quicklinks command.",
+        ),
+    ] }
+}
+
+priv fn plugins(p: Preferences, s: Settings) -> Section {
+    Section { title: "Plugins", rows: [
+        switch_row(
+            s, .Vite, "Show Vite ports inline",
+            "Running Vite dev servers appear in the main palette list. When off, find them via the Show Vite Ports command.",
+        ),
+        switch_row(
+            s, .Docker, "Show Docker containers inline",
+            "Running containers appear in the main list with two rows each (shell + logs). When off, reach them via the Show Docker Containers command.",
+        ),
+        Row {
+            title: "Screenshot folders",
+            help: "Where Find Screenshots looks. Comma-separated absolute paths. macOS default is ~/Desktop; some setups redirect to ~/Pictures/Screenshots via defaults write com.apple.screencapture location.",
+            controls: [.Field {
+                label: "Screenshot folders", text: p.dirs_text.clone(),
+                placeholder: "/Users/you/Desktop, /Users/you/Pictures/Screenshots", field: .ScreenshotDirs,
+            }],
+        },
+    ] }
+}
+
+priv fn recommendations(p: Preferences, s: Settings, now_ms: u64) -> Section {
+    let rows: Vec<Row> = [switch_row(
+        s, .Recommendations, "Smart palette ranking",
+        "Trains a small on-device model from your usage history ( analytics.jsonl — never leaves the box) and reorders the empty palette by what's most likely to be useful right now, factoring in time of day and how often you pick each thing.",
+    )]
+    if s.config.enable_recommendations {
+        let idle = p.model_work is .Idle
+        rows.push(Row {
+            title: "Model status", help: if p.model is .Some(m) { m.summary(now_ms) } else { "Loading…" },
+            controls: [
+                button(if p.model_work is .Training { .. } { "Training…" } else { "Retrain now" }, .Plain, idle, .Train),
+                .Button {
+                    label: if p.model_work is .Clearing | .Rereading { .. } { "Clearing…" } else { "Reset model" }, look: .Danger, enabled: idle,
+                    hint: "Delete the model file. Doesn't touch your analytics log.", press: .ClearModel,
+                },
+            ],
+        })
+        if p.model is .Some(m) && m.trained { rows.append_move(learned(m)) }
+    }
+    Section { title: "Recommendations", rows }
+}
+
+priv fn ModelStatus.summary(m: ModelStatus, now_ms: u64) -> str {
+    if !m.trained {
+        return "Not enough data yet — ${m.train_examples} events recorded so far. Use the palette a bit more, then retrain."
+    }
+    let at = if m.trained_at_ms > 0 { ago(m.trained_at_ms, now_ms) } else { "never" }
+    "Trained $at on ${m.train_examples} events across ${m.item_count} items."
+}
+
+priv fn learned(m: ModelStatus) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    if !m.top.is_empty() {
+        rows.push(Row {
+            title: "What the model thinks you'll want now",
+            help: "Top picks at this exact moment of day, ranked by score (a probability between 0 and 1). When the toggle above is on, these float to the top of the empty palette.",
+            lines: [Line { name: t.key.clone(), value: "${fixed(t.score, 100.0, 0)}% · ${t.exec_count}×" } for t in m.top],
+            note: "These are the items most likely to appear at the top of your empty palette right now.",
+        })
+    }
+    let most = m.top.clone()
+    most.sort_by { a, b => b.exec_count.cmp(a.exec_count) }
+    most.truncate(5)
+    let names = std.text.join(["${t.key} (${t.exec_count}×)" for t in most], " · ")
+    rows.push(Row {
+        title: "Learned weights",
+        help: "Each weight is what the model multiplies the named feature by. Positive weights help, negative hurt. Frequency, recency and time-of-day are the signals that usually matter most.",
+        lines: [Line { name: FEATURES[i].clone(), value: fixed(m.weights[i], 1.0, 3) } for i in 0..FEATURES.len()],
+        note: if most.is_empty() { "" } else { "Most-executed items so far: $names" },
+    })
+    rows
+}
+
+priv fn github(p: Preferences, s: Settings) -> Section {
+    let rows: Vec<Row> = [Row {
+        help: "Repositories the GitHub plugin tracks. Format: owner/repo (or paste a github.com URL — we trim it). Auth piggybacks on gh auth login; nothing is stored here. Commands: Show GitHub PRs, Search GitHub Issues, GitHub Issues Assigned to Me.",
+    }]
+    if s.config.github_repos.is_empty() { rows.push(Row { help: "No repos tracked yet. Add one below." }) }
+    for r in s.config.github_repos {
+        rows.push(Row { title: r.clone(), controls: [button("Remove", .Danger, true, .RemoveRepo(r.clone()))] })
+    }
+    rows.push(Row { controls: [
+        .Field { label: "Repository to add", text: p.new_repo.clone(), placeholder: "owner/repo", field: .NewRepo },
+        button("Add", .Primary, true, .AddRepo),
+    ] })
+    Section { title: "GitHub", rows }
+}
+
+priv fn backup(p: Preferences, s: Settings, now_ms: u64) -> Section {
+    let rows: Vec<Row> = [
+        switch_row(
+            s, .Backup, "Enable git backup",
+            "Pushes the contents of $STORE to a git remote you control. Auth piggybacks on whatever lets you git push from terminal — SSH key, gh CLI, credential helper. smallcast never stores tokens.",
+        ),
+        Row {
+            title: "Remote URL", help: "e.g. $REMOTE_EXAMPLE. Create an empty repo first; smallcast does the initial push for you.",
+            controls: [.Field { label: "Remote URL", text: p.remote_text.clone(), placeholder: REMOTE_EXAMPLE, field: .BackupRemote }],
+        },
+        Row {
+            title: "Branch", help: "Defaults to main.",
+            controls: [.Field { label: "Branch", text: p.branch_text.clone(), placeholder: "", field: .BackupBranch }],
+        },
+        switch_row(
+            s, .BackupAnalytics, "Include analytics.jsonl",
+            "Off by default — the log contains every query you've typed. Turn on if you want full-fidelity backups across machines.",
+        ),
+    ]
+    if p.backup is .Some(b) {
+        rows.push(b.status_row(now_ms))
+        let idle = p.backup_work is .Idle
+        let running: Option<BackupAction> = match p.backup_work {
+            .Running { action } | .Rereading { action, .. } => .Some(action),
+            .Idle | .Asking => .None,
+        }
+        let buttons: Vec<Control> = []
+        // A connected backup goes on using the address it was connected with until it is connected again.
+        if !b.initialized || (b.remote is .Some(at) && at != s.config.backup.remote) {
+            buttons.push(button(if running == .Some(.Connect) { "Connecting…" } else { "Connect" }, .Primary, idle && !trim(p.remote_text).is_empty(), .Backup(.Connect)))
+        }
+        if b.initialized {
+            buttons.push(button(if running == .Some(.Sync) { "Syncing…" } else { "Sync now" }, .Primary, idle, .Backup(.Sync)))
+            buttons.push(button(if running == .Some(.Pull) { "Pulling…" } else { "Pull" }, .Plain, idle, .Backup(.Pull)))
+            buttons.push(button(if running == .Some(.ForcePush) { "Pushing…" } else { "Force push" }, .Danger, idle, .Backup(.ForcePush)))
+        }
+        rows.push(Row { controls: buttons })
+    }
+    Section { title: "Backup (Git)", rows }
+}
+
+priv fn BackupStatus.status_row(b: BackupStatus, now_ms: u64) -> Row {
+    let row = Row { title: "Status", trouble: if b.last_error is .Some(e) && !e.is_empty() { "Last error: $e" } else { "" } }
+    if !b.initialized {
+        row.help = "Not connected. Set the remote above, then Connect."
+    } else if b.ahead > 0 && b.behind > 0 {
+        row.tone = .Warning
+        row.help = "⚠ Diverged: ${b.ahead} ahead / ${b.behind} behind. Resolve with `git` in the .backup-git dir, or use Force Push to overwrite remote."
+    } else {
+        let parts: Vec<str> = [if b.dirty_count == 0 { "✓ in sync" } else { "${b.dirty_count} change${if b.dirty_count == 1 { "" } else { "s" }} pending" }]
+        if b.ahead > 0 { parts.push("${b.ahead} ahead") }
+        if b.behind > 0 { parts.push("${b.behind} behind") }
+        if b.last_synced_ms is .Some(ms) && ms > 0 { parts.push("last pushed ${ago(ms, now_ms)}") }
+        row.help = std.text.join(parts, " · ")
+    }
+    row
+}
+
+priv fn imports(p: Preferences) -> Section {
+    let first = match p.raycast {
+        .Looking => Row { title: "Looking for Raycast…", help: IMPORT_HELP },
+        .Missing => Row { title: "Import from JSON", help: IMPORT_HELP },
+        .Found(_) => Row {
+            title: "Raycast detected", help: RAYCAST_HELP, controls: [button("Open Raycast", .Plain, true, .OpenRaycast)],
+        },
+    }
+    let importing = p.import_work is .Running { .. }
+    let rows: Vec<Row> = [first, Row {
+        title: "Pick export file(s)", help: "You can pick more than one at once (⌘-click to multi-select).",
+        controls: [button(if importing { "Importing…" } else { "Choose files…" }, .Primary, !importing, .ChooseFiles)],
+    }]
+    if !p.imported.is_empty() { rows.push(Row { help: "✓ ${p.imported}", tone: .Good }) }
+    Section { title: "Import", rows }
+}
+
+priv const IMPORT_HELP: str = "Drop in a JSON array with {name, text} snippets and/or {name, link} quicklinks. Raycast export shapes are auto-detected."
+priv const RAYCAST_HELP: str = "Raycast's data lives in an encrypted database, so we can't read it directly. Export its JSON once and we'll take it from there:\n1. Open Raycast, search Export Quicklinks, save the JSON somewhere you can find it.\n2. Same for Export Snippets.\n3. Click Choose files… below and pick both."
+
+priv fn import_result(n: store.Imported) -> str {
+    let skipped = if n.skipped > 0 { ", skipped ${n.skipped}" } else { "" }
+    "Imported ${n.snippets} snippet(s), ${n.quicklinks} quicklink(s)$skipped."
+}

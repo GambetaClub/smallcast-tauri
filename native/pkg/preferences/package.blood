@@ -1,0 +1,8 @@
+Package {
+    name: "preferences"
+    entry: "preferences.parity.main"
+    deps: [
+        Dep { name: "rank", source: .Path { path: "../rank" }, allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../store" } }
+    ]
+}

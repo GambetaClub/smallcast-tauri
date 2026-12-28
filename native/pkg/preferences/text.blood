@@ -1,0 +1,44 @@
+namespace preferences
+
+// `std.text.trim` only knows ASCII whitespace; the old app trims all of Unicode's.
+priv fn trim(s: str) -> str {
+    let from = s.len()
+    let to = 0u64
+    for (at, c) in std.text.char_indices(s) {
+        if std.text.is_whitespace(c) || c == 0xfeff { continue }
+        from = std.num.min(from, at)
+        to = at + std.text.decode_char(s, at).len
+    }
+    if to == 0 { return "" }
+    s[from..to].clone()
+}
+
+priv fn folders(s: str) -> Vec<str> { [trim(part) for part in s.split(",") if !trim(part).is_empty()] }
+
+priv fn or_main(branch: str) -> str { if branch.is_empty() { "main" } else { branch.clone() } }
+
+/// `owner/repo`, also from a pasted github.com address.
+priv fn repo_name(s: str) -> Option<str> {
+    let name = trim(s)
+    for start in ["https://github.com/", "http://github.com/"] {
+        if name.starts_with(start) { name = name[start.len()..].clone() }
+    }
+    name = std.text.trim_matches(name, "/")
+    if name.contains("/") { .Some(name) } else { .None }
+}
+
+priv fn ago(ms: u64, now_ms: u64) -> str {
+    let minutes = if now_ms > ms { (now_ms - ms) / 60_000 } else { 0 }
+    if minutes < 1 { return "just now" }
+    if minutes < 60 { return "${minutes}m ago" }
+    if minutes < 1440 { return "${minutes / 60}h ago" }
+    "${minutes / 1440}d ago"
+}
+
+// The old app read these numbers as decimal text, which can round differently from the f32 itself.
+priv fn fixed(x: f32, times: f64, decimals: u64) -> str {
+    let text: str = ""
+    text.push_f32_shortest(x)
+    // Adding zero turns -0 into 0.
+    std.text.fmt_f64_fixed((std.num.parse_f64(text) ?? 0.0) * times + 0.0, decimals)
+}
