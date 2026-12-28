@@ -29,6 +29,12 @@ const trained = answers(rust, [], reference.training);
 const training = reference.training.map((input, i) => ({ input, want: floats(trained[i]) }));
 const saved = training.map(({ input, want }, i) => ({ input: { saved: trained[i].saved, score_at_ms: input.score_at_ms }, want }));
 
+// The old app adds these counts up in 32 bits, which wraps here; the true share of the morning gives a score of 0.8.
+const most = 2 ** 32 - 1;
+const item = { exec_count: most, last_used_ms: 1, tod_counts: [most, 1, 0, 0], dow_counts: [most, most], kind: "app" };
+const full = { weights: [0, 0, 0, 1, 0, 0, 0], items: { "app:x": item }, kind_counts: { app: most }, train_examples: 1, last_event_ms: 1, trained_at_ms: 1 };
+const counts = [{ input: { saved: JSON.stringify(full), score_at_ms: 8 * 3_600_000 }, want: floats({ state: full, scores: { "app:x": 0.8 } }) }];
+
 const suites = [
   ["rank", "rank", reference.rank],
   ["localeCompare", "rank", reference.collation],
@@ -37,6 +43,7 @@ const suites = [
   ["recents", "recents", reference.recents],
   ["recommender", "train", training],
   ["saved state", "load", saved],
+  ["largest counts", "load", counts],
 ];
 
 let failed = 0;

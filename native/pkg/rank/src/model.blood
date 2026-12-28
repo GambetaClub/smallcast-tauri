@@ -65,8 +65,8 @@ priv fn is_weekend(at_ms: u64) -> u64 {
 }
 
 priv fn affinity(counts: Vec<u32>, at: u64) -> f32 needs { Libm } {
-    let total: u32 = 0
-    for n in counts { total += n }
+    let total: u64 = 0
+    for n in counts { total += n.to_u64() }
     let buckets = counts.len().to_f32()
     Libm.ln32((counts[at].to_f32() + 1.0) / (total.to_f32() + buckets)) - Libm.ln32(1.0 / buckets)
 }
