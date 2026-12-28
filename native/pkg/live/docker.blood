@@ -6,7 +6,7 @@ pub struct BadId { pub id: str }
 
 pub fn list_containers() -> Vec<Container> needs { Programs } {
     let out: Vec<Container> = []
-    for line in lines_of("docker", ["ps", "--format", "{{json .}}"], 3) {
+    for line in lines_of("docker", ["ps", "--format", "{{json .}}"], within(3)) {
         let .Ok(v) = try parse(trim(line)) else { continue }
         out.push(Container {
             id: text_at(v, "ID"), name: text_at(v, "Names"), image: text_at(v, "Image"),

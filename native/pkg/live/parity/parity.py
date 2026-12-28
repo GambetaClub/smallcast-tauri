@@ -142,7 +142,7 @@ def compare(op, want, want_calls, got, got_calls):
         got = got | {"error": bool(got["error"])} if isinstance(got, dict) and "error" in got else got
     check(want == got, f"{op}\n  want {json.dumps(want, ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
     a, b = ([json.dumps(c["call"]) for c in calls] for calls in (want_calls, got_calls))
-    if op["op"] in ("prs", "issues", "files", "screenshots", "stats"):
+    if op["op"] in ("prs", "issues", "files", "screenshots", "stats", "agents", "vite"):
         a, b = sorted(a), sorted(b)
     check(a == b, f"{op}\n  Rust ran {a}\n  ours ran {b}")
     check(all(c["prompt"] == "0" for c in got_calls if c["call"][0] == "gh"), f"{op}: gh may ask for a password")
@@ -553,6 +553,64 @@ def gh_lists_hang(s):
     check(s.took < 8 + GRACE and not s.alive(), f"took {s.took:.1f}s, left {s.alive()}")
 
 
+def one_deadline(s, op, limit, started):
+    result = s.run(BLOOD, op)
+    check(limit <= s.took < limit + GRACE and not s.alive(), f"{op['op']}: {s.took:.1f}s, not {limit}s; left {s.alive()}")
+    check(len(s.calls) == started, f"{op['op']}: {len(s.calls)} programs ran, not {started}")
+    return result
+
+
+def many_repos_hang(s):
+    s.reply(["gh", "--version"], "2")
+    s.reply(["gh"], "[]", **FOREVER)
+    check(one_deadline(s, {"op": "prs", "repos": [f"a/{n}" for n in range(12)]}, 8, 1 + 8) == [], "answers from nowhere")
+
+
+def many_folders_hang(s):
+    roots = [str(s.home / f"r{n}") for n in range(12)]
+    for root in roots:
+        Path(root).mkdir()
+    s.reply(["fsearch"], "{}", **FOREVER)
+    check(one_deadline(s, search_op(s, query="a", roots=roots), 6, 8) == [], "files from nowhere")
+
+
+def slow_time_windows(s):
+    s.reply(["fsearch"], '{"hits": []}', sleep_ms=1700)
+    one_deadline(s, search_op(s, newest=True, roots=[str(s.home)]), 6, 4)
+
+
+def many_agents_hang(s):
+    s.reply(["ps"], "".join(f"{100 + n} 1 00:05 ttys001 claude claude\n" for n in range(20)))
+    s.reply(["lsof"], "n/x\n", sleep_ms=1500)
+    s.reply(["git"], "", **FOREVER)
+    # Eight take 1.5 + 3 s, the next eight stop with the request, and the last four never start.
+    got = one_deadline(s, {"op": "agents"}, 8, 1 + 16 * 2)
+    check(len(got) == 20 and not any(a["git"]["is_repo"] for a in got), f"{got}")
+
+
+def many_servers_hang(s):
+    s.reply(["ps"], "".join(f"{100 + n} 00:05 vite vite\n" for n in range(20)))
+    s.reply(["lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn"], "".join(f"p{100 + n}\nn*:{5000 + n}\n" for n in range(20)))
+    s.reply(["lsof"], "n/x\n", sleep_ms=1500)
+    s.reply(["git"], "", **FOREVER)
+    check(len(one_deadline(s, {"op": "vite"}, 8, 2 + 16 * 2)) == 20, "servers lost")
+
+
+def slow_answers_keep_order(s):
+    s.reply(["gh", "--version"], "2")
+    repos = [f"a/{n}" for n in range(12)]
+    fields = "number,title,author,url,createdAt,labels,isDraft"
+    for n, repo in enumerate(repos):
+        answer = json.dumps([{"number": n, "title": "t", "author": {}, "url": "u"}])
+        s.reply(["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "50", "--json", fields], answer, sleep_ms=(12 - n) * 60)
+    s.same({"op": "prs", "repos": repos})
+    s.reply(["ps"], "".join(f"{100 + n} 1 00:05 ttys001 claude claude\n" for n in range(12)))
+    for n in range(12):
+        s.reply(["lsof", "-a", "-d", "cwd", "-p", str(100 + n), "-F", "n"], f"n/{n}\n", sleep_ms=(12 - n) * 60)
+    s.same({"op": "agents"})
+    check(s.took < 12 * 13 / 2 * 0.06 / 2, f"one after another: {s.took:.1f}s")
+
+
 def script_hangs_then_opens(s):
     s.reply(["osascript"], **FOREVER)
     s.reply(["open"])
@@ -719,6 +777,7 @@ def nothing_installed(s):
 
 HANGS = [hangs(p, side) for p in OPS for side in (RUST, BLOOD)] + [
     lsof_hangs, gh_search_hangs, gh_lists_hang, script_hangs_then_opens, git_hangs, child_survives_timeout, child_keeps_pipe_open,
+    many_repos_hang, many_folders_hang, slow_time_windows, many_agents_hang, many_servers_hang, slow_answers_keep_order,
 ]
 SPECIAL = [
     big_output, closed_early, cut_names, sealed_volume, locale, empty_query, similar_home, nested_folders, hostile_tty, hostile_targets,

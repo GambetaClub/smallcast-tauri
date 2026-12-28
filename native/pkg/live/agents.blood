@@ -16,26 +16,27 @@ pub struct Agent {
 
 /// Running Claude CLI sessions, newest first.
 pub fn list_agents() -> Vec<Agent> needs { Programs } {
+    let request = within(8)
     let procs: Vec<Proc> = []
-    for line in lines_of("ps", ["-axo", "pid=,ppid=,etime=,tty=,comm=,args="], 3) {
+    for line in lines_of("ps", ["-axo", "pid=,ppid=,etime=,tty=,comm=,args="], part_of(request, 3)) {
         if parse_ps_line(line, true) is .Some(p) { procs.push(p) }
     }
     let by_pid = Map.new<i32, u64>()
     for i in 0..procs.len() { by_pid.insert(procs[i].pid, i) }
-    let out: Vec<Agent> = []
-    for p in procs {
-        if !is_claude(p) { continue }
-        let cwd = cwd_of(p.pid)
-        out.push(Agent {
+    let agents = [p.clone() for p in procs if is_claude(p)]
+    let out = std.tasks.for_n_bounded(agents.len(), AT_ONCE) { i =>
+        let p = agents[i]
+        let place = place_of(p.pid, request)
+        Agent {
             pid: p.pid,
-            project: last_part(cwd),
+            project: last_part(place.cwd),
             tty: if p.tty == "??" { "" } else { "/dev/${p.tty}" },
             command: p.args.clone(),
             elapsed: p.etime.clone(),
             terminal: terminal_of(procs, by_pid, p.pid),
-            git: git_info(cwd),
-            cwd,
-        })
+            git: place.git,
+            cwd: place.cwd,
+        }
     }
     out.sort_by { a, b => elapsed_seconds(a.elapsed).cmp(elapsed_seconds(b.elapsed)) }
     out

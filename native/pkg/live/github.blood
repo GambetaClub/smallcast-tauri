@@ -24,9 +24,10 @@ pub struct Issue {
 
 /// Open pull requests of all `repos`, newest first. A repository that fails is left out.
 pub fn list_pull_requests(repos: Vec<str>) -> Vec<PullRequest> needs { Programs } fails { Failed } {
-    need_gh()?
+    let request = within(8)
+    need_gh(request)?
     let out: Vec<PullRequest> = []
-    let found = std.tasks.par_map(repos) { repo => pull_requests_of(repo) ?? [] }
+    let found = std.tasks.for_n_bounded(repos.len(), AT_ONCE) { i => pull_requests_of(repos[i], request) ?? [] }
     for some in move found { out.append_move(some) }
     out.sort_by { a, b => b.created_at.cmp(a.created_at) }
     out
@@ -34,39 +35,41 @@ pub fn list_pull_requests(repos: Vec<str>) -> Vec<PullRequest> needs { Programs 
 
 /// Open issues of all `repos` that match `query`, newest first. A repository that fails is left out.
 pub fn search_issues(query: str, repos: Vec<str>) -> Vec<Issue> needs { Programs } fails { Failed } {
-    need_gh()?
+    let request = within(8)
+    need_gh(request)?
     let wanted = trim(query).to_owned()
     let out: Vec<Issue> = []
-    let found = std.tasks.par_map(repos) { repo => issues_of(repo, wanted) ?? [] }
+    let found = std.tasks.for_n_bounded(repos.len(), AT_ONCE) { i => issues_of(repos[i], wanted, request) ?? [] }
     for some in move found { out.append_move(some) }
     out.sort_by { a, b => b.created_at.cmp(a.created_at) }
     out
 }
 
 pub fn list_assigned_issues() -> Vec<Issue> needs { Programs } fails { Failed } {
-    need_gh()?
+    let request = within(8)
+    need_gh(request)?
     let fields = "number,title,author,url,createdAt,labels,assignees,repository"
-    let out = issues(gh(["search", "issues", "--assignee", "@me", "--state", "open", "--limit", "100", "--json", fields])?, .None)?
+    let out = issues(gh(["search", "issues", "--assignee", "@me", "--state", "open", "--limit", "100", "--json", fields], request)?, .None)?
     out.sort_by { a, b => b.created_at.cmp(a.created_at) }
     out
 }
 
-priv fn need_gh() needs { Programs } fails { Failed } {
-    if output_of("gh", ["--version"], 2).is_none() {
+priv fn need_gh(request: Limit) needs { Programs } fails { Failed } {
+    if output_of("gh", ["--version"], part_of(request, 2)).is_none() {
         fail Failed { why: "gh CLI not found — install it with `brew install gh`" }
     }
 }
 
-priv fn gh(args: Vec<str>) -> std.bytes.Bytes needs { Programs } fails { Failed } {
+priv fn gh(args: Vec<str>, request: Limit) -> std.bytes.Bytes needs { Programs } fails { Failed } {
     let what = "gh ${std.text.join(args, " ")}"
-    let ran = ask("gh", args, 8) catch { Failed { why } => fail Failed { why: "$what: ${after(why, "gh: ") ?? why}" } }
+    let ran = ask_within("gh", args, request) catch { Failed { why } => fail Failed { why: "$what: ${after(why, "gh: ") ?? why}" } }
     if ran.exit is .Code { code: 0 } { return ran.out }
     fail Failed { why: "$what: ${trim(std.text.from_utf8_lossy(ran.err))}" }
 }
 
-priv fn pull_requests_of(repo: str) -> Vec<PullRequest> needs { Programs } fails { Failed } {
+priv fn pull_requests_of(repo: str, request: Limit) -> Vec<PullRequest> needs { Programs } fails { Failed } {
     let fields = "number,title,author,url,createdAt,labels,isDraft"
-    let raw = gh(["pr", "list", "--repo", repo.clone(), "--state", "open", "--limit", "50", "--json", fields])?
+    let raw = gh(["pr", "list", "--repo", repo.clone(), "--state", "open", "--limit", "50", "--json", fields], request)?
     let out: Vec<PullRequest> = []
     for v in answers(raw)? { out.push(pull_request(repo, v) catch { Shape { why } => fail Failed { why } }) }
     out
@@ -82,14 +85,14 @@ priv fn pull_request(repo: str, v: std.json.Value) -> PullRequest fails { Shape 
     }
 }
 
-priv fn issues_of(repo: str, query: str) -> Vec<Issue> needs { Programs } fails { Failed } {
+priv fn issues_of(repo: str, query: str, request: Limit) -> Vec<Issue> needs { Programs } fails { Failed } {
     let fields = "number,title,author,url,createdAt,labels,assignees"
     let args: Vec<str> = ["issue", "list", "--repo", repo.clone(), "--state", "open", "--limit", "50", "--json", fields]
     if !query.is_empty() {
         args.push("--search")
         args.push(query.clone())
     }
-    issues(gh(args)?, .Some(repo.clone()))?
+    issues(gh(args, request)?, .Some(repo.clone()))?
 }
 
 priv fn issues(raw: std.bytes.Bytes, repo: Option<str>) -> Vec<Issue> fails { Failed } {

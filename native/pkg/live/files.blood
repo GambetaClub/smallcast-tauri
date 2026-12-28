@@ -54,8 +54,10 @@ pub fn search_files(home: str, search: FileSearch) -> Vec<FileEntry> needs { Pro
         }
     }
     roots.retain { root => exists(root) }
-    let found = std.tasks.par_map(roots) { root =>
-        if search.newest_first { newest(asked, root, search.limit) ?? [] } else { fsearch(asked, root, "") ?? [] }
+    let request = within(6)
+    let found = std.tasks.for_n_bounded(roots.len(), AT_ONCE) { i =>
+        let root = roots[i]
+        if search.newest_first { newest(asked, root, search.limit, request) ?? [] } else { fsearch(asked, root, "", request) ?? [] }
     }
     let hits: Vec<Hit> = []
     let seen = Set.new<str>()
@@ -79,7 +81,7 @@ pub fn search_files(home: str, search: FileSearch) -> Vec<FileEntry> needs { Pro
 /// Where screenshots may be: the `configured` folders, the one macOS saves to, and its defaults. Only those that exist.
 pub fn screenshot_dirs(home: str, configured: Vec<str>) -> Vec<str> needs { Programs, std.sys.Fs } {
     let dirs = [expand_tilde(home, dir) for dir in configured]
-    if output_of("defaults", ["read", "com.apple.screencapture", "location"], 3) is .Some(out) {
+    if output_of("defaults", ["read", "com.apple.screencapture", "location"], within(3)) is .Some(out) {
         let place = trim(std.text.from_utf8_lossy(out)).to_owned()
         if !place.is_empty() { dirs.push(expand_tilde(home, place)) }
     }
@@ -114,21 +116,21 @@ priv fn wanted_extensions(search: FileSearch) -> Vec<str> {
 priv struct Asked { home: str, query: str, extensions: Vec<str>, folders: bool }
 
 // fsearch cannot sort by time, so the window grows until it holds `limit` files.
-priv fn newest(asked: Asked, root: str, limit: u64) -> Option<Vec<Hit>> needs { Programs } {
+priv fn newest(asked: Asked, root: str, limit: u64, request: Limit) -> Option<Vec<Hit>> needs { Programs } {
     for window in WINDOWS {
-        let hits = fsearch(asked, root, window)?
+        let hits = fsearch(asked, root, window, request)?
         if hits.len() >= limit { return .Some(hits) }
     }
-    fsearch(asked, root, "")
+    fsearch(asked, root, "", request)
 }
 
-priv fn fsearch(asked: Asked, root: str, window: str) -> Option<Vec<Hit>> needs { Programs } {
+priv fn fsearch(asked: Asked, root: str, window: str, request: Limit) -> Option<Vec<Hit>> needs { Programs } {
     if root.contains("\"") { return .None }
     let query = "kind:${if asked.folders { "dir" } else { "file" }} in:\"$root\" limit:$MAX_HITS"
     if !asked.extensions.is_empty() { query.push(" ext:${std.text.join(asked.extensions, ",")}") }
     if !window.is_empty() { query.push(" mtime:<$window") }
     if !asked.query.is_empty() { query.push(" ${asked.query}") }
-    let bytes = output_of(std.path.join(asked.home, ".local/bin/fsearch"), [query, "--json"], 6)?
+    let bytes = output_of(std.path.join(asked.home, ".local/bin/fsearch"), [query, "--json"], request)?
     let .Ok(answer) = try parse(bytes) else { return .None }
     let hits = each_hit(answer)?
     let out: Vec<Hit> = []

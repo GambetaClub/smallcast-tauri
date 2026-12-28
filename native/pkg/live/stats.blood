@@ -50,7 +50,7 @@ priv fn os_version() -> str needs { Programs } {
 }
 
 priv fn output(program: str, args: Vec<str>) -> str needs { Programs } {
-    let .Some(bytes) = output_of(program, args, 3) else { return "" }
+    let .Some(bytes) = output_of(program, args, within(3)) else { return "" }
     bytes.to_str() ?? ""
 }
 

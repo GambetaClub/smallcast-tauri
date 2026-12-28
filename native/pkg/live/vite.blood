@@ -14,21 +14,23 @@ pub struct ViteServer {
 
 /// Running Vite servers, one entry for each port, newest first.
 pub fn list_vite() -> Vec<ViteServer> needs { Programs } {
+    let request = within(8)
     let procs: Vec<Proc> = []
-    for line in lines_of("ps", ["-axo", "pid=,etime=,comm=,args="], 3) {
+    for line in lines_of("ps", ["-axo", "pid=,etime=,comm=,args="], part_of(request, 3)) {
         if parse_ps_line(line, false) is .Some(p) { if is_vite(p) { procs.push(p) } }
     }
     if procs.is_empty() { return [] }
-    let listeners = tcp_listeners()
+    let listeners = tcp_listeners(part_of(request, 3))
+    let places = std.tasks.for_n_bounded(procs.len(), AT_ONCE) { i => place_of(procs[i].pid, request) }
     let out: Vec<ViteServer> = []
-    for p in procs {
-        let cwd = cwd_of(p.pid)
-        let git = git_info(cwd)
+    for i in 0..procs.len() {
+        let p = procs[i]
+        let place = places[i]
         for l in listeners {
             if l.pid != p.pid { continue }
             out.push(ViteServer {
-                pid: p.pid, port: l.port, host: l.host.clone(), url: "http://${l.host}:${l.port}", cwd: cwd.clone(),
-                project: last_part(cwd), command: p.args.clone(), elapsed: p.etime.clone(), git: git.clone(),
+                pid: p.pid, port: l.port, host: l.host.clone(), url: "http://${l.host}:${l.port}", cwd: place.cwd.clone(),
+                project: last_part(place.cwd), command: p.args.clone(), elapsed: p.etime.clone(), git: place.git.clone(),
             })
         }
     }
@@ -43,11 +45,11 @@ priv fn is_vite(p: Proc) -> bool {
 
 priv struct Listener { pid: i32, host: str, port: u16 }
 
-priv fn tcp_listeners() -> Vec<Listener> needs { Programs } {
+priv fn tcp_listeners(limit: Limit) -> Vec<Listener> needs { Programs } {
     let out: Vec<Listener> = []
     let seen = Set.new<(i32, u64)>()
     let owner: Option<i32> = .None
-    for line in lines_of("lsof", ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn"], 3) {
+    for line in lines_of("lsof", ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn"], limit) {
         if after(line, "p") is .Some(p) {
             owner = parse_i32(p)
             continue
