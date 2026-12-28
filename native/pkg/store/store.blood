@@ -147,7 +147,8 @@ pub fn Store.import_raycast(mut s: Store, path: str) -> Imported
     }
     let held = lock(s.root)?
     defer std.sys.Fs.close_quiet(move held)
-    let snippets = s.load_snippets()?
+    let before = s.load_snippets()?
+    let snippets = before.clone()
     let quicklinks = s.load_quicklinks()?
     let done = Imported { snippets: 0, quicklinks: 0, skipped: 0 }
     for e in entries {
@@ -169,9 +170,28 @@ pub fn Store.import_raycast(mut s: Store, path: str) -> Imported
             done.skipped += 1
         }
     }
-    s.save_snippets(snippets)?
-    s.save_quicklinks(quicklinks)?
+    s.save_both(before, snippets, quicklinks)?
     done
+}
+
+// Only a crash between the two renames can leave one list saved without the other.
+priv fn Store.save_both(s: Store, before: Vec<Snippet>, snippets: Vec<Snippet>, quicklinks: Vec<Quicklink>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    create_folder(workspace_dir(s.root, s.config))?
+    let first = s.item_path("snippets.json")
+    let second = s.item_path("quicklinks.json")
+    errdefer remove_quiet("$first.tmp")
+    errdefer remove_quiet("$second.tmp")
+    stage(first, pretty(json_list([x.to_json() for x in snippets])))?
+    stage(second, pretty(json_list([x.to_json() for x in quicklinks])))?
+    std.sys.Fs.rename("$first.tmp", first)?
+    try { std.sys.Fs.rename("$second.tmp", second)? } catch {
+        std.sys.IoError { kind, path } => {
+            s.save_snippets(before)?
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    sync_parent(first)?
 }
 
 priv fn Store.new_snippet(mut s: Store, name: str, text: str, move keyword: Option<str>, sensitive: bool) -> Snippet

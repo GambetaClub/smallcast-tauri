@@ -32,16 +32,21 @@ priv fn write(path: str, v: std.json.Value) needs { std.sys.Fs } fails { std.sys
 /// Swaps in the whole file at once: a crash or a full disk leaves either the old one or the new one.
 // The name must end in `.tmp`: the backup ignores those, so a crash cannot push private data.
 pub fn replace(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    stage(path, bytes)?
+    errdefer remove_quiet("$path.tmp")
+    std.sys.Fs.rename("$path.tmp", path)?
+    sync_parent(path)?
+}
+
+priv fn stage(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let tmp = "$path.tmp"
     if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
-    errdefer remove_quiet(tmp)
     write_new(tmp, bytes)?
-    std.sys.Fs.rename(tmp, path)?
-    sync_parent(path)?
 }
 
 priv fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, PRIVATE_FILE)?
+    errdefer remove_quiet(path)
     defer std.sys.Fs.close(move fd)?
     std.sys.Fs.write_all(fd, bytes)?
     std.sys.Fs.sync(fd, .Stable)?

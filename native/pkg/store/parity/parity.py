@@ -529,6 +529,46 @@ def too_large_setting(base):
     check(results_of(BLOOD, base, [{"op": "config"}]) == [limit], "a saved config could not be read")
 
 
+EXPORT = [{"name": "s", "text": "t"}, {"name": "q", "url": "u" * 9000}]
+
+
+def import_on_full_disk(base):
+    for side, program, want in ("b", BLOOD, 2), ("r", RUST, 3):
+        root = store_at(base / side)
+        before = files(root)
+        (base / side / "export.json").write_text(json.dumps(EXPORT))
+        ops = [{"op": "import", "path": str(base / side / "export.json")}]
+        check(results_of(program, base / side, ops, **small_files(signal.SIG_IGN)) == [{"error": True}], f"{side}: imported on a full disk")
+        check(program == RUST or files(root) == before, "a failed import changed the store")
+        results_of(program, base / side, ops)
+        snippets = json.loads((root / "workspaces/w/snippets.json").read_text())
+        check(len(snippets) == want, f"{side}: {len(snippets)} snippets after a second try")
+
+
+def import_beside_locked_file(base):
+    root = store_at(base)
+    folder = root / "workspaces/w"
+    for p in [base, *base.rglob("*")]:
+        p.chmod(0o777 if p.is_dir() else 0o666)
+    (base / "export.json").write_text(json.dumps(EXPORT))
+    options = {}
+    if sys.platform == "darwin":
+        os.chflags(folder / "quicklinks.json", 2)
+    elif os.getuid() == 0:
+        os.chown(folder / "snippets.json", 65534, 65534)
+        folder.chmod(0o1777)
+        options = {"user": 65534, "group": 65534, "extra_groups": []}
+    else:
+        return print("import_beside_locked_file needs macOS or root: skipped")
+    (base / "ops.json").touch()
+    (base / "ops.json").chmod(0o666)
+    results = results_of(BLOOD, base, [{"op": "import", "path": str(base / "export.json")}, {"op": "items"}], **options)
+    if sys.platform == "darwin":
+        os.chflags(folder / "quicklinks.json", 0)
+    check(results[0] == {"error": True} and len(results[1]["snippets"]) == 1 == len(results[1]["quicklinks"]), f"{results}")
+    check(set(files(root)) == set(STORE), f"left behind: {sorted(files(root))}")
+
+
 def modes(base):
     ops = [op for _, ops in STORE.values() for op in ops] + [{"op": "append", "events": [event(random.Random(1))]}]
     results_of(BLOOD, base / "new", ops)
@@ -546,7 +586,7 @@ def modes(base):
 DAMAGE = [
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
     killed_mid_write, disk_full, two_writers, cut_event_line, rev_at_maximum, append_on_full_disk, unreadable_event_line,
-    too_large_setting, modes,
+    too_large_setting, import_on_full_disk, import_beside_locked_file, modes,
 ]
 
 
