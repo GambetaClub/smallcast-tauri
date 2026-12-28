@@ -1,4 +1,6 @@
+import contextlib
 import json
+import multiprocessing
 import os
 import random
 import re
@@ -9,9 +11,10 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 if sys.version_info < (3, 10):
@@ -19,6 +22,7 @@ if sys.version_info < (3, 10):
 
 SEEDS = int(sys.argv[4]) if len(sys.argv) > 4 else 200
 KILLS = int(sys.argv[5]) if len(sys.argv) > 5 else 240
+JOBS = 6
 WORK = Path(tempfile.mkdtemp(prefix="migrate-"))
 WORK.chmod(0o755)
 MIGRATE, BLOOD, RUST = (shutil.copy(p, WORK / n) for p, n in zip(sys.argv[1:4], ["migrate", "store", "rust"]))
@@ -70,7 +74,7 @@ def check(ok, what):
         raise Mismatch(what)
 
 
-def ops(program, root, script, home=None):
+def ops(program, root, script, home=None, timeout=60):
     """Runs the ops on `root`, whatever its name is."""
     with tempfile.TemporaryDirectory(dir=WORK) as base:
         base = Path(base)
@@ -81,7 +85,7 @@ def ops(program, root, script, home=None):
             (base / "Library").mkdir()
             (base / "Library/Application Support").symlink_to(base)
         env = {"HOME": str(base), "XDG_DATA_HOME": str(base)}
-        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
         check(done.returncode == 0, f"{Path(program).name}: {done.stderr}")
         return [json.loads(line, parse_float=str) for line in done.stdout.split("\n") if line]
 
@@ -102,7 +106,7 @@ def state(root):
     out = {}
     for p in [root, *sorted(root.rglob("*"))]:
         s = p.lstat()
-        body = os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+        body = os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() and s.st_mode & 0o400 else None
         out[str(p)] = (body, s.st_mode, s.st_mtime_ns, s.st_ctime_ns, s.st_ino, s.st_size)
     return out
 
@@ -322,6 +326,29 @@ def none_or_all(new, want):
     return "all, being moved" if (new / "migration/data").exists() else "all"
 
 
+def kill_when_copied(argv, new):
+    # A full pipe holds the program at writing its report, so it cannot end before the kill.
+    read, write = os.pipe()
+    os.set_blocking(write, False)
+    for size in 65536, 1:
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                os.write(write, bytes(size))
+    os.set_blocking(write, True)
+    run = subprocess.Popen(argv, stdout=write)
+    try:
+        deadline = time.monotonic() + 60
+        while not (new / "migration").exists() or (new / "migration/data").exists():
+            check(run.poll() is None and time.monotonic() < deadline, f"{new.name} was never copied")
+            time.sleep(0.001)
+    finally:
+        run.kill()
+        run.wait()
+        os.close(read)
+        os.close(write)
+    return run
+
+
 def killed():
     home, old, first = sample("killed")
     before, want = state(old), expected(home)
@@ -335,26 +362,34 @@ def killed():
         new = first.with_name(name)
         seen = []
         for _ in range(r.choice([1, 1, 2])):
-            run = subprocess.Popen(command(home, name), stdout=subprocess.DEVNULL)
-            if n % 3 == 0:
-                while run.poll() is None and not (new / "migration").exists():
-                    pass
-                time.sleep(r.random() * took / 40)
+            if n >= KILLS:
+                run = kill_when_copied(command(home, name), new)
             else:
-                time.sleep(r.random() * took)
-            run.kill()
-            run.wait()
-            seen.append(none_or_all(new, want))
+                run = subprocess.Popen(command(home, name), stdout=subprocess.DEVNULL)
+                if n % 3 == 0:
+                    while run.poll() is None and not (new / "migration").exists():
+                        pass
+                    time.sleep(r.random() * took / 40)
+                else:
+                    time.sleep(r.random() * took)
+                run.kill()
+                run.wait()
+            landed = run.returncode == -signal.SIGKILL
+            check(landed or (n < KILLS and run.returncode == 0), f"{name}: exit {run.returncode}")
+            found = none_or_all(new, want)
+            check(n < KILLS or found == "all", f"{name}: {found} after the copy")
+            if landed:
+                seen.append(found)
         migrate(home, name)
         check(contents(new) == want, f"after a restart: {sorted(contents(new))}")
         shutil.rmtree(new)
         return seen
 
     with ThreadPoolExecutor(2) as pool:
-        seen = Counter(x for s in pool.map(once, range(KILLS)) for x in s)
+        seen = Counter(x for s in pool.map(once, range(KILLS + KILLS // 6)) for x in s)
     check(state(old) == before, "the old data changed")
     check(len(seen) == 3, f"some state was never hit: {dict(seen)}")
-    return f"{sum(seen.values())} kills, found {dict(seen)}"
+    return f"{sum(seen.values())} kills that landed, found {dict(seen)}"
 
 
 def racing():
@@ -407,7 +442,7 @@ while True:
     copies = []
     try:
         with ThreadPoolExecutor(1) as pool:
-            writer = pool.submit(ops, RUST, old, script)
+            writer = pool.submit(ops, RUST, old, script, timeout=600)
             while not writer.done():
                 report = migrate(home, f"copy-{len(copies)}")
                 check(report["problems"] == [], f"{report['problems']}")
@@ -519,6 +554,7 @@ def damaged_files():
                 (old / name).write_bytes(damage(good) if damage else good)
             new = old.with_name(f"damaged-{cases}")
             if kind == "unreadable":
+                content = (old / name).read_bytes()
                 (old / name).chmod(0)
                 if ROOT:
                     new.mkdir()
@@ -531,7 +567,9 @@ def damaged_files():
             if damage:
                 check((new / "migration/kept" / name).read_bytes() == damage(good), f"{name}, {kind}: not kept")
             check(name == "config.json" or not (new / name).exists(), f"{name}, {kind}: replaced")
-            (old / name).chmod(0o600) if kind == "unreadable" else None
+            if kind == "unreadable":
+                (old / name).chmod(0o600)
+                check((old / name).read_bytes() == content, f"{name}, {kind}: the old content changed")
             whole(old, new, [name])
             check(json.loads((new / "migration/report.json").read_text()) == report, "the saved report differs")
             check(migrate(home, new.name) == "already copied", f"{name}, {kind}: copied twice")
@@ -613,6 +651,87 @@ def damaged_web():
     return f"{len(cases) + len(bad)} databases: {dict(said)}, {len(bad)} bad values reported"
 
 
+def paused_at_the_log(home, new, meanwhile, log):
+    wal, empty = Path(f"{home / WEB}-wal"), Path(f"{home / WEB}-empty")
+    wal.unlink(missing_ok=True)
+    os.mkfifo(wal)
+    run = subprocess.Popen(command(home, new.name), stdout=subprocess.PIPE, text=True)
+    opened = threading.Event()
+
+    def release():
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            run.wait(60)
+        if not opened.is_set():
+            run.kill()
+            run.wait()
+            os.close(os.open(wal, os.O_RDONLY | os.O_NONBLOCK))
+
+    watcher = threading.Thread(target=release)
+    watcher.start()
+    try:
+        # A blocking open: on macOS a polled non-blocking one can reach the reader before it waits, which then reads nothing.
+        pipe = os.open(wal, os.O_WRONLY)
+        opened.set()
+        check(run.poll() is None, "the log was never read")
+        empty.write_bytes(b"")
+        empty.replace(wal)
+        meanwhile()
+        with open(pipe, "wb") as out:
+            out.write(log)
+        return json.loads(run.communicate(timeout=60)[0])
+    finally:
+        run.kill()
+        run.wait()
+        watcher.join()
+
+
+def web_checkpoint():
+    home, _, first = sample("checkpoint")
+    path = home / WEB
+    for tail in "", "-wal", "-shm":
+        Path(f"{path}{tail}").unlink(missing_ok=True)
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA wal_autocheckpoint=0")
+    db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB NOT NULL ON CONFLICT FAIL)")
+
+    def used(name):
+        value = json.dumps({name: 1}).encode("utf-16-le")
+        db.execute("INSERT INTO ItemTable VALUES ('smallcast.recents', ?)", (value,))
+
+    used("first")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    first_main = path.read_bytes()
+    used("before")
+    log = Path(f"{path}-wal").read_bytes()
+    used("after")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    main = path.read_bytes()
+    db.close()
+    path.write_bytes(first_main)
+    new = first.with_name("checkpoint")
+    said = paused_at_the_log(home, new, lambda: path.write_bytes(main), log)
+    check(said["problems"] == [], f"{said}")
+    got = [x["key"] for x in json.loads((new / "recents.json").read_text())]
+    check(got == ["after"], f"an old log over a newer database was taken: {got}")
+    return "a checkpoint between two reads is read again"
+
+
+def marker_refused():
+    home, old, new = sample("refused")
+    before = state(old)
+
+    def another_start_wins():
+        (new / "migration").mkdir()
+        (new / "migration/report.json").write_text("{}")
+
+    said = paused_at_the_log(home, new, another_start_wins, b"")
+    check(said == "already copied", f"{said}")
+    check(os.listdir(new) == ["migration"], f"data in place without this start's finished marker: {os.listdir(new)}")
+    check(state(old) == before, "the old data changed")
+    return "nothing is in place before the finished marker"
+
+
 def not_first():
     home, old, new = sample("later")
     check(migrate(home, "gone/deeper") and (old.with_name("gone") / "deeper/config.json").exists(), "a missing parent")
@@ -632,27 +751,39 @@ def not_first():
     return "ok"
 
 
-def seeds():
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        for n, _ in enumerate(pool.map(folder, range(SEEDS))):
-            pass
-    return f"{SEEDS} folders"
-
-
-CASES = [seeds, killed, racing, old_app_writing, full_disk, damaged_files, damaged_web, not_first]
-only = sys.argv[6:]
-failed = 0
-for case in CASES:
-    if only and case.__name__ not in only:
-        continue
+def timed(case, *args):
     began = time.monotonic()
     try:
-        said = case()
+        said, why = case(*args), None
     except Mismatch as e:
-        failed += 1
-        said = f"FAILED {str(e)[:3000]}"
-    print(f"{case.__name__}: {said} ({time.monotonic() - began:.0f} s)", flush=True)
-if failed:
-    print(f"kept: {WORK}")
-    sys.exit(1)
-shutil.rmtree(WORK)
+        said, why = None, str(e)
+    return said, why, began, time.monotonic()
+
+
+def main(only):
+    # Longest first; the seeded folders fill whatever workers are left.
+    cases = [killed, old_app_writing, damaged_web, racing, damaged_files, full_disk, web_checkpoint, marker_refused, not_first]
+    failed = 0
+    with ProcessPoolExecutor(JOBS, mp_context=multiprocessing.get_context("fork")) as pool:
+        jobs = {pool.submit(timed, c): c.__name__ for c in cases if not only or c.__name__ in only}
+        if not only or "seeds" in only:
+            jobs |= {pool.submit(timed, folder, n): "seeds" for n in range(SEEDS)}
+        left, results = Counter(jobs.values()), {}
+        for job in as_completed(jobs):
+            name = jobs[job]
+            results.setdefault(name, []).append(job.result())
+            left[name] -= 1
+            if left[name]:
+                continue
+            said, why, began, ended = zip(*results[name])
+            why = [w for w in why if w]
+            failed += bool(why)
+            said = f"FAILED {why[0][:3000]}" if why else f"{SEEDS} folders" if name == "seeds" else said[0]
+            print(f"{name}: {said} ({max(ended) - min(began):.0f} s)", flush=True)
+    if failed:
+        print(f"kept: {WORK}")
+        sys.exit(1)
+    shutil.rmtree(WORK)
+
+
+main(sys.argv[6:])
