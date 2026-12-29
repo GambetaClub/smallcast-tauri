@@ -27,6 +27,8 @@ pub enum Input {
     Answered { text: str }
     Back
     Saved
+    /// The lists on disk have changed; the view stays.
+    Changed
     Tick
 
     Lists { number: u64, snippets: Vec<store.Snippet>, quicklinks: Vec<store.Quicklink>, apps: Vec<App>, settings: Settings }

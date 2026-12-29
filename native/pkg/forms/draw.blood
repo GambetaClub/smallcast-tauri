@@ -2,7 +2,6 @@ namespace forms
 
 const PAGE_PAD: f32 = 14.0
 const TEXT_H: f32 = 120.0
-const TEXT_W: f32 = look.WIDTH - 2.0 * look.BORDER - 2.0 * PAGE_PAD
 
 priv fn shortcuts(f: Form, mut v: ui.View<Msg>) {
     v.key(.Tab, ui.Mods {}, .Tab { back: false })
@@ -51,7 +50,7 @@ priv fn snippet_fields(f: Form, mut v: ui.View<Msg>, c: look.Colors) {
                 v.button_styled("peek", if f.peeking { "Hide" } else { "Peek" }, link, .Peek)
             }
         }
-        look.area(mut v, "field", "Paste content…", f.text, look.AreaSpec { w: TEXT_W, h: TEXT_H, hidden: f.masked(), erases_line: f.editing.is_none() }, c) { move change => .Text { change: move change } }
+        look.area(mut v, "field", "Paste content…", f.text, look.AreaSpec { w: f.width - 2.0 * look.BORDER - 2.0 * PAGE_PAD, h: TEXT_H, hidden: f.masked(), erases_line: f.editing.is_none() }, c) { move change => .Text { change: move change } }
     }
     look.switch_row(mut v, "sensitive", "Treat as sensitive", "Hides the value in the palette list and masks it here. Run / paste still works as normal.", f.sensitive, c, .Sensitive)
 }
@@ -85,18 +84,6 @@ priv fn delete_banner(name: str, mut v: ui.View<Msg>, c: look.Colors) {
     }
 }
 
-priv fn error_banner(f: Form, mut v: ui.View<Msg>, c: look.Colors) {
-    let back = v.style(ui.Style { bg: .Some(c.danger_back), radius: 10.0, border_w: 1.0, border: .Some(c.tint(c.danger, 0.45)), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.15 })
-    let ink = look.text_style(mut v, 12.0, ui.FACE_REGULAR, c.danger_ink)
-    v.col("error", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
-        v.row("banner", ui.Box { gap: 12.0, align: .Center, style: back, pad: ui.Insets.xy(15.0, 10.0) }) { mut v =>
-            v.text_box("why", f.error, .Fill, .Hug, ink)
-            let close = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c.danger_ink), bg: .Some(ui.Color.clear()), opacity: 0.65, hover_opacity: .Some(1.0), pad: ui.Insets.xy(4.0, 2.0) })
-            v.button_styled("close", "✕", close, .Forget { number: f.error_number })
-        }
-    }
-}
-
 pub fn draw(f: Form, mut v: ui.View<Msg>) {
     let c = look.colors(f.light)
     shortcuts(f, mut v)
@@ -115,6 +102,6 @@ pub fn draw(f: Form, mut v: ui.View<Msg>) {
             look.footer(mut v, c, hints, if f.saving { "Saving…" } else { "" })
         }
         if f.confirming && f.editing is .Some(e) { delete_banner(e.name, mut v, c) }
-        if !f.error.is_empty() { error_banner(f, mut v, c) }
+        if !f.error.is_empty() { look.banner(mut v, "error", f.error, c, .Forget { number: f.error_number }) }
     }
 }

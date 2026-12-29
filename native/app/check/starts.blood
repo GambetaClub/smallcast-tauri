@@ -26,7 +26,15 @@ priv fn starts(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard, wh
             let _ = other(["copy", board.name.clone(), "copied while nothing may be saved"])
             Keys.press(24, COMMAND, '=')
             r.expect(desk, "$what: the panel works") { p => p.palette.zoom > 1.0 }
-            settle(mut r, desk, 300)
+            command(N)
+            r.expect(desk, "$what: a form opens") { p => p.palette.form.is_some() }
+            typed("Not to be saved")
+            tab_to(mut r, desk, .Text, "the text")
+            typed("a text")
+            command(ENTER)
+            r.expect(desk, "$what: it refuses to save and says why") { p => p.palette.form is .Some(f) && f.error.contains("until the data from the old smallcast is copied") && !f.saving }
+            tap(ESCAPE)
+            r.expect(desk, "$what: Escape goes back") { p => is_list(p) }
         }
     }
     close(mut r, desk)

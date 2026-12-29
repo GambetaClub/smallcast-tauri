@@ -11,6 +11,8 @@ pub const SHORTCUT: u32 = 1
 const SPACE_KEY: u32 = 49
 const REST_MS: u64 = 1000
 const CLICK_GRACE_NS: u64 = 250_000_000
+const PREFILL: u64 = 0
+const PASTE: u64 = 1
 
 pub bundle Front = { ui.WindowHost, NativeSys, Typist, rank.Libm, std.sys.Clock, std.sys.Random }
 
@@ -82,6 +84,7 @@ priv fn Panel.follow_look(mut p: Panel, desk: Desk) needs { Front } {
         ..ui.GlassKnobs.off()
     })
     p.want_icons(desk)
+    p.palette.follow(.Lists)
     p.scene.invalidate()
 }
 
@@ -114,7 +117,7 @@ pub fn Panel.render(mut p: Panel) needs { ui.WindowHost, NativeSys } {
 }
 
 priv fn Panel.show(mut p: Panel, desk: Desk, move input: launcher.Input) needs { Front } {
-    let plain = input is .Opened { clipboard: false, .. }
+    let plain = p.palette.launcher.view is .Palette && input is .Opened { clipboard: false, .. }
     p.step(desk, move input)
     p.settle(desk)
     p.send(.Focus)
@@ -173,6 +176,7 @@ priv fn Panel.settle(mut p: Panel, desk: Desk) needs { Front } {
                     p.scene.invalidate()
                     let _ = desk.chores.try_send(.Zoom(zoom))
                 }
+                .Form { request } => p.serve_form(desk, request)
                 .Drag { path } => drag_file(p.window.host_handle(), path)
             }
         }
@@ -182,14 +186,39 @@ priv fn Panel.settle(mut p: Panel, desk: Desk) needs { Front } {
     if !p.shown { p.palette.drop_pictures(mut p.window) }
 }
 
+priv fn Panel.put_on_board(p: Panel, desk: Desk, text: str, private: bool) needs { NativeSys } {
+    if private { let _ = desk.chores.try_send(.Own(text.clone())) }
+    p.board.copy_text(text)
+}
+
+priv fn Panel.serve_form(mut p: Panel, desk: Desk, move request: forms.Request) needs { Front } {
+    let form = p.palette.form_number
+    match move request {
+        .Cancel => p.step(desk, .Back)
+        .Copy { text } => p.put_on_board(desk, text, p.palette.form is .Some(f) && f.sensitive)
+        .ReadPrefill => p.board.read_text(p.window.host_handle(), form, PREFILL)
+        .ReadPaste => p.board.read_text(p.window.host_handle(), form, PASTE)
+        other => { let _ = desk.chores.try_send(.Keep { form, request: move other }) }
+    }
+}
+
+priv fn Panel.close_form(mut p: Panel, desk: Desk, form: u64, move failed: Option<forms.Msg>) needs { Front } {
+    let open = p.palette.form.is_some() && form == p.palette.form_number
+    match move failed {
+        .None => p.step(desk, if open { .Saved } else { .Changed })
+        .Some(msg) if open => p.send(.Form(move msg))
+        .Some(.SaveFailed { why } | .DeleteFailed { why }) => p.step(desk, .Notice(why))
+        _ => ()
+    }
+}
+
 priv fn Panel.carry(mut p: Panel, desk: Desk) needs { Front } {
     for request in move std.mem.take(mut p.requests) {
         let number = number_of(request)
         match request {
             .Hide => p.hide()
             .CopyText { text, private, .. } => {
-                if private { let _ = desk.chores.try_send(.Own(text.clone())) }
-                p.board.copy_text(text)
+                p.put_on_board(desk, text, private)
                 p.palette.wishes.push(.Step(.Done(number)))
             }
             .Paste { .. } => p.palette.wishes.push(.Step(match (try Typist.paste()) {
@@ -210,6 +239,7 @@ priv fn Panel.take_answers(mut p: Panel, desk: Desk) needs { Front } {
         p.scene.invalidate()
         match move answer {
             .Step { input } => p.step(desk, input)
+            .Kept { form, failed } => p.close_form(desk, form, move failed)
             .Picture { path, large, picture } => p.palette.keep_picture(mut p.window, path, large, picture)
             .Body { path, text } => p.palette.body = .Some((path, text))
             .Icons { icons } => {
@@ -257,6 +287,9 @@ priv fn Panel.handle(mut p: Panel, desk: Desk, ev: ui.engine.HostEvent) -> bool 
         LOOK_CHANGED => p.follow_look(desk)
         ANSWERS => p.take_answers(desk)
         COPIED => if take_copy() is .Some(text) { let _ = desk.chores.try_send(.Copied(text)) }
+        READ => if take_read() is .Some(text) && p.palette.form.is_some() && ev.a.to_u64() == p.palette.form_number {
+            p.send(.Form(if ev.b.to_u64() == PREFILL { .Prefill(text) } else { .Paste(text) }))
+        }
         ANSWERED => p.step(desk, answer_to(ev))
         RIGHT_PRESSED => p.right_press(ev)
         _ => {

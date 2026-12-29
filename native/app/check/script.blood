@@ -18,7 +18,9 @@ priv fn marks(p: smallcast.Panel) -> str {
 priv fn open(mut r: Rig, desk: smallcast.Desk) needs { App } {
     if r.panel.shown { return }
     Keys.shortcut(smallcast.SHORTCUT)
-    while !r.panel.shown { let _ = r.panel.turn(desk, 100) }
+    let end = std.sys.Clock.now() + 8_000_000_000
+    while !r.panel.shown && std.sys.Clock.now() < end { let _ = r.panel.turn(desk, 100) }
+    if !r.panel.shown { note(mut r, false, "the shortcut opens it") }
 }
 
 priv fn close(mut r: Rig, desk: smallcast.Desk) needs { App } {

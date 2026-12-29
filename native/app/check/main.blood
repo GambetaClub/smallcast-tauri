@@ -52,6 +52,11 @@ priv fn title_of(p: smallcast.Panel, row: u64) -> str {
     match p.palette.launcher.row(row, p.palette.now) { .Some(r) => r.title, .None => "nothing" }
 }
 
+priv fn screen_of(p: smallcast.Panel) -> str {
+    if p.palette.form is .Some(f) { return ", form \"${f.name.value}\" \"${f.text.text()}\" \"${f.url.value}\", on the name ${f.stop == .Name}, saving ${f.saving}, asking ${f.confirming}, error \"${f.error}\"" }
+    if p.palette.launcher.view is .Palette { "" } else { ", another screen" }
+}
+
 pub fn Rig.expect(mut r: Rig, desk: smallcast.Desk, what: str, holds: |smallcast.Panel| -> bool) needs { smallcast.Front, std.sys.Stdio } {
     let began = std.sys.Clock.now()
     let end = began + 8_000_000_000
@@ -66,7 +71,7 @@ pub fn Rig.expect(mut r: Rig, desk: smallcast.Desk, what: str, holds: |smallcast
     } else {
         r.failed += 1
         let l = r.panel.palette.launcher
-        std.sys.Stdio.eprintln("FAIL  $what: shown ${r.panel.shown}, query \"${l.query}\", mode ${l.mode}, message \"${l.message}\", error \"${l.error}\", row ${l.selected} of ${l.len()} is ${title_of(r.panel, l.selected)}")
+        std.sys.Stdio.eprintln("FAIL  $what: shown ${r.panel.shown}, query \"${l.query}\", mode ${l.mode}, message \"${l.message}\", error \"${l.error}\", row ${l.selected} of ${l.len()} is ${title_of(r.panel, l.selected)}${screen_of(r.panel)}")
     }
 }
 
@@ -105,6 +110,9 @@ pub fn main() -> u8 {
             } else {
                 script(mut rig, desk)
                 lists(mut rig, desk)
+                snippet_forms(mut rig, desk)
+                quicklink_forms(mut rig, desk)
+                form_troubles(mut rig, desk)
                 asking(mut rig, desk)
                 trouble(mut rig, desk)
             }

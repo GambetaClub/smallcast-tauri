@@ -22,11 +22,7 @@ pub fn draw(p: Palette, mut v: ui.View<Msg>) {
     v.key(.Char('+'), CMD_SHIFT, .Zoom(1))
     v.key(.Char('-'), CMD, .Zoom(-1))
     v.key(.Char('0'), CMD, .Zoom(0))
-    match p.launcher.view {
-        .Palette => draw_palette(p, mut v, c)
-        .Placeholder { name } => draw_question(p, mut v, c, name)
-        other => draw_unbuilt(mut v, c, other)
-    }
+    if p.launcher.view is .Palette { draw_palette(p, mut v, c) } else { draw_screen(p, mut v, c) }
 }
 
 priv fn bind(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, means: launcher.Key) {
@@ -283,25 +279,22 @@ priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
             pill(mut v, "pill", l.delete_question(), .Fill, ui.Insets.xy(14.0, 10.0), back, ink)
         }
     }
-    if !l.error.is_empty() {
-        let banner = v.style(ui.Style {
-            bg: .Some(c.danger_back), radius: 10.0, border_w: 1.0, border: .Some(c.tint(c.danger, 0.45)), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.15
-        })
-        let text = look.text_style(mut v, 12.0, ui.FACE_REGULAR, c.danger_ink)
-        let close = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c.danger_ink), bg: .Some(ui.Color.clear()), opacity: 0.65, hover_opacity: .Some(1.0), pad: ui.Insets.xy(4.0, 2.0) })
-        v.col("error", ui.Box { pad: ui.Insets { left: 28.0, top: 12.0, right: 32.0, bottom: 0.0 } }) { mut v =>
-            v.row("banner", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 9.0), style: banner }) { mut v =>
-                v.text_box("why", l.error, .Fill, .Hug, text)
-                v.button_box("close", "✕", .Hug, .Hug, close, .CloseError)
-            }
-        }
-    }
+    if !l.error.is_empty() { look.banner(mut v, "error", l.error, c, Msg.CloseError) }
     if l.menu.is_some() {
         let back = v.style(ui.Style { bg: .Some(c.back), radius: 8.0, border_w: 1.0, border: .Some(c.line), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.15 })
         let item = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c.ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(c.active), radius: 5.0, pad: ui.Insets.xy(12.0, 6.0) })
         v.col("menu", ui.Box { pad: ui.Insets { left: p.menu_x, top: p.menu_y, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("items", ui.Box { w: .Hug, pad: ui.Insets.all(4.0), style: back }) { mut v => v.button_box("copy", "Copy Path", .Hug, .Hug, item, .MenuCopy) }
         }
+    }
+}
+
+priv fn draw_screen(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
+    v.stack("over", ui.Box { h: .Fill }) { mut v =>
+        if p.launcher.view is .Placeholder { name } { draw_question(p, mut v, c, name) }
+        draw_unbuilt(mut v, c, p.launcher.view)
+        if p.form is .Some(f) { v.scope("item", { move m => Msg.Form(move m) }) { mut v => forms.draw(f, mut v) } }
+        if !p.launcher.error.is_empty() { look.banner(mut v, "trouble", p.launcher.error, c, Msg.CloseError) }
     }
 }
 

@@ -178,6 +178,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
             l.load_lists(mut out)
             l.asked.back = l.asked.lists
         }
+        .Changed => l.load_lists(mut out),
         .Tick => {}
         .Lists { number, snippets, quicklinks, apps, settings } => if number > l.asked.lists_shown {
             l.asked.lists_shown = number
@@ -255,7 +256,7 @@ pub fn Launcher.step(mut l: Launcher, move input: Input, now_ms: u64, mut out: V
             l.index(.Issues, [Item.Issue(i) for i in 0..l.lists.issues.len()])
             l.show(kept, now_ms)
         }
-        .Notice { text } => l.complain(if l.error.is_empty() { text } else { "${l.error}\n$text" }, NOTICE_MS, now_ms)
+        .Notice { text } => l.complain(if l.error.is_empty() { text } else if l.error.contains(text) { l.error.clone() } else { "${l.error}\n$text" }, NOTICE_MS, now_ms)
         .Done { number } => if l.take_running(number) is .Some(run) { l.succeed(move run, now_ms, mut out) }
         .Declined { number } => if l.take_running(number) is .Some(run) { l.finish(move run, .Cancelled, now_ms, mut out) }
         .UpToDate { number, version } => if l.take_running(number) is .Some(run) {

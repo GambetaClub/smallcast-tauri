@@ -57,6 +57,7 @@ pub struct Form {
     /// The `ui.View.scope` the app draws the form in.
     pub within: ui.Id = ui.Id.root(),
     pub light: bool = false,
+    pub width: f32 = look.WIDTH,
     pub editing: Option<Editing> = .None,
     pub kind: Kind,
     pub name: ui.TextField = ui.TextField {},

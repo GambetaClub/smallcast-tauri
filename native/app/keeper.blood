@@ -9,6 +9,8 @@ pub enum Chore {
     Recents { recents: rank.Recents }
     Zoom { zoom: f64 }
     Log { events: Vec<store.Event> }
+    /// A save or delete of the form with that number.
+    Keep { form: u64, request: forms.Request }
 }
 
 /// What the other workers need from the config.
@@ -19,6 +21,8 @@ bundle Files = { std.sys.Fs, std.sys.Clock, std.sys.Random }
 const MODEL: str = "recommender_state.json"
 const TRAIN_EVERY_MS: u64 = 300_000
 const TRAIN_AFTER: u64 = 30
+
+const NO_FOLDER: str = "Nothing is saved until the data from the old smallcast is copied. The next start tries again."
 
 priv struct Keeper {
     folder: str
@@ -34,6 +38,7 @@ pub fn keep(desk: Desk, data: Option<str>) needs { Files, rank.Libm, NativeSys, 
     while (try desk.chores.recv()) is .Ok(chore) {
         match move chore {
             .Ask { request } => desk.reply(.Step(k.answer(request, desk)))
+            .Keep { form, request } => desk.reply(.Kept { form, failed: k.keep_item(request, desk) })
             other => try { k.write(desk, move other)? } catch {
                 store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast blood: $path: $why")
                 std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast blood: $path: $kind")
@@ -46,13 +51,15 @@ pub fn keep(desk: Desk, data: Option<str>) needs { Files, rank.Libm, NativeSys, 
 /// Answers without a data folder: the lists of the user's own data are empty, and nothing is written.
 priv fn keep_nothing(desk: Desk) needs { std.sys.Fs, NativeSys } {
     while (try desk.chores.recv()) is .Ok(chore) {
-        if chore is .Ask(request) {
-            desk.reply(.Step(match request {
+        match chore {
+            .Ask { request } => desk.reply(.Step(match request {
                 .LoadLists { number } => .Lists { number, snippets: [], quicklinks: [], apps: installed_apps(desk.home), settings: launcher.Settings {} }
                 .LoadUsage { number } => .Usage { number, scores: Map.new<str, f32>() }
                 .LoadClipboard { number } => .Clipboard { number, entries: [] }
                 other => .Done(number_of(other))
             }))
+            .Keep { form, request } => desk.reply(.Kept { form, failed: .Some(refusal(request, NO_FOLDER)) })
+            _ => ()
         }
     }
 }
@@ -81,16 +88,55 @@ priv fn Keeper.write(mut k: Keeper, desk: Desk, move chore: Chore) needs { Files
             store.append_events(k.folder, events)?
             k.train()?
         }
-        .Ask { .. } => ()
+        .Ask { .. } | .Keep { .. } => ()
     }
 }
 
-// Not put back after a failure, so the next use opens the file anew.
+// What is taken is not put back after a failure, so the next use reads the disk anew.
 priv fn Keeper.take_clipboard(mut k: Keeper, desk: Desk) -> store.Clipboard needs { std.sys.Fs, NativeSys } fails { std.sys.IoError } {
     if std.mem.take(mut k.clipboard) is .Some(c) { return c }
     let c = store.open_clipboard(k.folder)?
     report(desk, c.damaged)
     c
+}
+
+priv fn Keeper.take_store(mut k: Keeper, desk: Desk) -> store.Store needs { std.sys.Fs, NativeSys } fails { std.sys.IoError, store.Corrupt } {
+    if std.mem.take(mut k.store) is .Some(s) { return s }
+    let s = store.open(k.folder, k.home)?
+    report(desk, s.damaged)
+    s
+}
+
+/// What to tell the form when it did not work.
+priv fn Keeper.keep_item(mut k: Keeper, request: forms.Request, desk: Desk) -> Option<forms.Msg> needs { Files, NativeSys } {
+    let why = try {
+        k.change_items(request, desk)?
+        return .None
+    } catch {
+        store.Corrupt { path, why } => "$path: $why"
+        store.Missing { .. } => "it is already gone"
+        std.sys.IoError { kind, path } => "$path: $kind"
+        std.os.Errno { .. } => "no random number for a new entry"
+    }
+    .Some(refusal(request, why))
+}
+
+priv fn refusal(request: forms.Request, why: str) -> forms.Msg {
+    if request is .DeleteSnippet { .. } | .DeleteQuicklink { .. } { .DeleteFailed(why.clone()) } else { .SaveFailed(why.clone()) }
+}
+
+priv fn Keeper.change_items(mut k: Keeper, request: forms.Request, desk: Desk) needs { Files, NativeSys } fails { std.sys.IoError, std.os.Errno, store.Corrupt, store.Missing } {
+    let s = k.take_store(desk)?
+    match request {
+        .SaveSnippet { new } => { let _ = s.create_snippet(new)? }
+        .SaveQuicklink { new } => { let _ = s.create_quicklink(new)? }
+        .ChangeSnippet { id, change } => { let _ = s.update_snippet(id, change)? }
+        .ChangeQuicklink { id, change } => { let _ = s.update_quicklink(id, change)? }
+        .DeleteSnippet { id } => s.delete_snippet(id)?
+        .DeleteQuicklink { id } => s.delete_quicklink(id)?
+        .Cancel | .ReadPrefill | .ReadPaste | .Copy { .. } => ()
+    }
+    k.store = .Some(s)
 }
 
 priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, NativeSys, rank.Libm } {
@@ -118,13 +164,8 @@ priv fn Keeper.serve(mut k: Keeper, request: launcher.Request, desk: Desk) -> la
         }
         _ => ()
     }
-    if k.store is .None {
-        let s = store.open(k.folder, k.home)?
-        report(desk, s.damaged)
-        k.store = .Some(s)
-    }
-    let .Some(s) = k.store else { return .Tick }
-    match request {
+    let s = k.take_store(desk)?
+    let done: launcher.Input = match request {
         .LoadLists { number } => {
             desk.places.with { mut p => p = Places { repos: s.config.github_repos.clone(), screenshots: s.config.screenshot_dirs.clone() } }
             let settings = launcher.Settings { show_snippets: s.config.show_snippets_inline, show_quicklinks: s.config.show_quicklinks_inline, recommend: s.config.enable_recommendations }
@@ -140,6 +181,8 @@ priv fn Keeper.serve(mut k: Keeper, request: launcher.Request, desk: Desk) -> la
         }
         _ => .Tick
     }
+    k.store = .Some(s)
+    done
 }
 
 priv fn Keeper.model(k: Keeper) -> rank.Model needs { std.sys.Fs } {

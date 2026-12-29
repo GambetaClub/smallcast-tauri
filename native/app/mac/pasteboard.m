@@ -3,7 +3,8 @@
 
 static const uint64_t LOOK_EVERY = 800 * NSEC_PER_MSEC, MAY_BE_LATE = 200 * NSEC_PER_MSEC;
 
-static NSMutableArray<NSData *> *copies;
+static NSMutableArray<NSData *> *texts[2];
+enum { COPIES, READS };
 
 // An app that promised its text can keep a reader waiting, so the main thread never touches a pasteboard.
 dispatch_queue_t sc_pasteboard_queue(void) {
@@ -12,7 +13,8 @@ dispatch_queue_t sc_pasteboard_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t kind = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL, QOS_CLASS_UTILITY, 0);
         queue = dispatch_queue_create("smallcast.pasteboard", kind);
-        copies = [NSMutableArray new];
+        texts[COPIES] = [NSMutableArray new];
+        texts[READS] = [NSMutableArray new];
     });
     return queue;
 }
@@ -32,6 +34,12 @@ static NSData *first_text(NSPasteboard *from) {
     return nil;
 }
 
+static void deliver(uint32_t to, NSData *text, uint64_t host, uint64_t event, int64_t a, int64_t b) {
+    if (text.length == 0) return;
+    @synchronized(texts[to]) { [texts[to] addObject:text]; }
+    blood_ui_post_event(host, event, 0, a, b);
+}
+
 void sc_watch_pasteboard(const uint8_t *name, size_t length, uint64_t host, uint64_t event) {
     static dispatch_source_t watch;
     NSString *which = sc_string(name, length);
@@ -47,22 +55,26 @@ void sc_watch_pasteboard(const uint8_t *name, size_t length, uint64_t host, uint
         if (types.count == 0) return;
         seen = count;
         if (is_private(types)) return;
-        NSData *text = first_text(from);
-        if (text.length == 0) return;
-        @synchronized(copies) { [copies addObject:text]; }
-        blood_ui_post_event(host, event, 0, 0, 0);
+        deliver(COPIES, first_text(from), host, event, 0, 0);
     });
     dispatch_activate(watch);
 }
 
-uint64_t sc_copy_length(void) {
-    @synchronized(copies) { return copies.firstObject.length; }
+void sc_read_text(const uint8_t *name, size_t length, uint64_t host, uint64_t event, int64_t a, int64_t b) {
+    @autoreleasepool {
+        NSString *which = sc_string(name, length);
+        dispatch_async(sc_pasteboard_queue(), ^{ deliver(READS, first_text(board(which)), host, event, a, b); });
+    }
 }
 
-void sc_take_copy(uint8_t *text, size_t length) {
-    @synchronized(copies) {
-        [copies.firstObject getBytes:text length:length];
-        [copies removeObjectAtIndex:0];
+uint64_t sc_text_length(uint32_t of) {
+    @synchronized(texts[of]) { return texts[of].firstObject.length; }
+}
+
+void sc_take_text(uint32_t of, uint8_t *text, size_t length) {
+    @synchronized(texts[of]) {
+        [texts[of].firstObject getBytes:text length:length];
+        [texts[of] removeObjectAtIndex:0];
     }
 }
 

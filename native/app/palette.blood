@@ -21,6 +21,7 @@ pub enum Msg {
     Wheel { dy: f32 }
     CloseChip
     CloseError
+    Form { inner: forms.Msg }
     Back
     Zoom { steps: i64 }
     Focus
@@ -30,6 +31,7 @@ pub enum Wish {
     Step { input: launcher.Input }
     Zoom { zoom: f64 }
     Drag { path: str }
+    Form { request: forms.Request }
 }
 
 pub struct Shown { pub item: launcher.Item, pub row: launcher.Row, pub icon: ui.ImageId, pub kind: ui.ImageId }
@@ -63,6 +65,9 @@ pub struct Palette {
     pub pictures: Map<str, Picture> = Map.new<str, Picture>()
     pub large: Option<(str, Picture)> = .None
     pub body: Option<(str, str)> = .None
+    pub form: Option<forms.Form> = .None
+    /// Tells an answer for this form from one for a form that has been closed.
+    pub form_number: u64 = 0
     mode: Option<launcher.Mode> = .None
     pressed: Option<Press> = .None
     looked: Look = Look {}
@@ -130,11 +135,39 @@ pub fn update(mut p: Palette, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
         .Zoom { steps } => p.wishes.push(.Zoom(if steps == 0 { 1.0 } else { std.num.clamp(p.zoom + steps.to_f64() * ZOOM_STEP, SMALLEST, LARGEST) }))
         .Focus => match p.launcher.view {
             .Palette => cmds.focus(ui.key("palette").child("main").child("search").child("query"))
-            .Placeholder { .. } => cmds.focus(ui.key("ask").child("body").child("answer"))
-            _ => ()
+            .Placeholder { .. } => cmds.focus(ui.key("over").child("ask").child("body").child("answer"))
+            _ => p.tell_form(.Open, mut cmds)
         }
+        .Form { inner } => p.tell_form(move inner, mut cmds)
     }
     cmds
+}
+
+priv fn Palette.tell_form(mut p: Palette, move msg: forms.Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(f) = std.mem.take(mut p.form) else { return }
+    let own = ui.Cmds.new<forms.Msg>()
+    forms.update(mut f, move msg, mut own)
+    own.drain { move effect => cmds.push(effect.map { move m => Msg.Form(move m) }) }
+    for request in move std.mem.take(mut f.requests) { p.wishes.push(.Form(move request)) }
+    p.form = .Some(move f)
+}
+
+/// Makes the form when its view opens and drops it when the view closes.
+priv fn Palette.follow_form(mut p: Palette) {
+    let wanted: Option<forms.Form> = match p.launcher.view {
+        .CreateSnippet => .Some(forms.Form.create(.Snippet))
+        .CreateQuicklink => .Some(forms.Form.create(.Quicklink))
+        .EditSnippet { snippet } => .Some(forms.Form.edit_snippet(snippet))
+        .EditQuicklink { quicklink } => .Some(forms.Form.edit_quicklink(quicklink))
+        _ => .None
+    }
+    let old = std.mem.take(mut p.form)
+    let .Some(f) = move wanted else { return }
+    if move old is .Some(same) { f = same } else { p.form_number += 1 }
+    f.within = ui.key("over").child("item")
+    f.light = p.light
+    f.width = p.size().w
+    p.form = .Some(move f)
 }
 
 /// What an event leaves as it was: the lists themselves, or also which part of them is on screen.
@@ -150,6 +183,7 @@ pub fn Palette.follow(mut p: Palette, kept: Kept) {
         p.hint = p.launcher.mode.placeholder()
         p.footer = p.launcher.mode.footer()
     }
+    p.follow_form()
     let top = p.launcher.selected.to_f32() * ROW_H
     p.scroll_to(if kept != .Scroll { std.num.clamp(p.offset, top + ROW_H - p.list_h(), top) } else { p.offset })
     p.show_rows(kept == .Nothing)

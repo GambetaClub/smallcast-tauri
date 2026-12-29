@@ -62,6 +62,19 @@ pub fn error<Msg>(mut v: ui.View<Msg>, key: str, text: str, c: Colors) {
     v.col(key, ui.Box { style, pad: ui.Insets.xy(13.0, 9.0) }) { mut v => v.text("text", text, ink) }
 }
 
+/// What went wrong, at the top of the window over whatever is shown.
+pub fn banner<Msg>(mut v: ui.View<Msg>, key: str, why: str, c: Colors, move close: Msg) {
+    let back = v.style(ui.Style { bg: .Some(c.danger_back), radius: 10.0, border_w: 1.0, border: .Some(c.tint(c.danger, 0.45)), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.15 })
+    let ink = text_style(mut v, 12.0, ui.FACE_REGULAR, c.danger_ink)
+    let cross = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c.danger_ink), bg: .Some(ui.Color.clear()), opacity: 0.65, hover_opacity: .Some(1.0), pad: ui.Insets.xy(4.0, 2.0) })
+    v.col(key, ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("banner", ui.Box { gap: 12.0, align: .Center, style: back, pad: ui.Insets.xy(15.0, 10.0) }) { mut v =>
+            v.text_box("why", why, .Fill, .Hug, ink)
+            v.button_box("close", "✕", .Hug, .Hug, cross, move close)
+        }
+    }
+}
+
 pub fn key_cap<Msg>(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color, back: ui.Color) {
     let style = ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ink), bg: .Some(back), radius: 4.0, pad: ui.Insets.xy(6.0, 1.0) }
     plate(mut v, key, text, style, 0)

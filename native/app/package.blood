@@ -4,6 +4,7 @@ Package {
     entry: "smallcast.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "forms", source: .Path { path: "../pkg/forms" }, allow_ffi: true }
         Dep { name: "launcher", source: .Path { path: "../pkg/launcher" }, allow_ffi: true }
         Dep { name: "live", source: .Path { path: "../pkg/live" }, allow_ffi: true }
         Dep { name: "look", source: .Path { path: "../pkg/look" }, allow_ffi: true }

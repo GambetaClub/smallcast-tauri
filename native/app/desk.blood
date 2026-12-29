@@ -9,6 +9,8 @@ pub enum Answer {
     Picture { path: str, large: bool, picture: Option<Thumbnail> }
     Body { path: str, text: str }
     Icons { icons: Vec<Drawn> }
+    /// `form` is the number the form had when it asked; `failed` is what to tell it, if anything.
+    Kept { form: u64, failed: Option<forms.Msg> }
 }
 
 /// Pictures and the text for the rows on screen, the first the most wanted.

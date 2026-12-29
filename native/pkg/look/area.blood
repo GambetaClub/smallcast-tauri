@@ -79,8 +79,16 @@ priv fn Area.commit(mut a: Area, move edit: ui.doc.Edit) {
 }
 
 pub fn Area.insert(mut a: Area, move text: str) {
+    let selection = a.selection
+    a.replace(selection, move text)
+}
+
+priv fn Area.replace(mut a: Area, selection: ui.doc.Selection, move text: str) {
     a.composing = ""
-    a.commit(.Replace { selection: a.selection, text: move text })
+    let end = ordered(selection).anchor + text.len()
+    // For the document, the same text again is no edit and moves nothing.
+    a.selection = ui.doc.Selection { anchor: end, caret: end }
+    a.commit(.Replace { selection, text: move text })
 }
 
 pub fn Area.apply(mut a: Area, move change: AreaChange) -> AreaWish {
@@ -99,10 +107,7 @@ pub fn Area.apply(mut a: Area, move change: AreaChange) -> AreaWish {
         }
         .Select { selection } => a.selection = selection
         .Release => a.pressing = false
-        .Replace { selection, text } => {
-            a.composing = ""
-            a.commit(.Replace { selection, text: move text })
-        }
+        .Replace { selection, text } => a.replace(selection, move text)
         .Compose { text } => a.composing = move text
         .Undo => a.commit(.Undo)
         .Redo => a.commit(.Redo)

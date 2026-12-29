@@ -1,6 +1,9 @@
 namespace smallcast
 
 pub const COPIED: u32 = 0x5005
+pub const READ: u32 = 0x5009
+const COPIES: u32 = 0
+const READS: u32 = 1
 
 // The empty name is the user's own clipboard; the checks use others.
 pub struct Pasteboard { pub name: str = "" }
@@ -12,11 +15,20 @@ pub fn Pasteboard.watch(p: Pasteboard, host: u64) needs { NativeSys } {
     NativeSys.watch_pasteboard(std.bytes.of_str(p.name), host, COPIED.to_u64())
 }
 
-pub fn take_copy() -> Option<str> needs { NativeSys } {
-    let length = NativeSys.copy_length()
+pub fn take_copy() -> Option<str> needs { NativeSys } { take(COPIES) }
+
+/// A `READ` event with `a` and `b` follows, and stands for one `take_read`, unless there is no text to read.
+pub fn Pasteboard.read_text(p: Pasteboard, host: u64, a: u64, b: u64) needs { NativeSys } {
+    NativeSys.read_text(std.bytes.of_str(p.name), host, READ.to_u64(), a.to_i64(), b.to_i64())
+}
+
+pub fn take_read() -> Option<str> needs { NativeSys } { take(READS) }
+
+priv fn take(of: u32) -> Option<str> needs { NativeSys } {
+    let length = NativeSys.text_length(of)
     if length == 0 { return .None }
     let text = std.buf.filled<u8>(length, 0)
-    NativeSys.take_copy(mut std.buf.slice_mut<u8>(mut text, 0, length))
+    NativeSys.take_text(of, mut std.buf.slice_mut<u8>(mut text, 0, length))
     (try std.text.from_utf8_slice(std.buf.slice<u8>(text, 0, length))).ok()
 }
 
