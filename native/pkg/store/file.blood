@@ -21,12 +21,16 @@ pub fn lock(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError
 }
 
 priv fn read(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
-    let bytes = try { std.sys.Fs.read(path)? } catch {
-        std.sys.IoError { kind: .NotFound, .. } => { return .None }
-        _ => ?,
-    }
+    let .Some(bytes) = bytes_of(path)? else { return .None }
     try { .Some(parse(bytes)?) } catch {
         e => fail Corrupt { path: path.clone(), why: e.format_in(bytes) }
+    }
+}
+
+priv fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        _ => ?,
     }
 }
 

@@ -80,6 +80,20 @@ def files(root):
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def rejoin(root):
+    """Puts the sensitive snippets, which this version keeps in a file of their own, back where the Rust version has them."""
+    for private in root.glob("workspaces/*/snippets.private.json"):
+        shared = private.with_name("snippets.json")
+        items = json.loads(shared.read_text())
+        check(not any(x["sensitive"] for x in items), f"a sensitive snippet in {shared}: {items}")
+        for x in json.loads(private.read_text()):
+            before = x.pop("placed_after")
+            check(x["sensitive"] and x["id"] not in [i["id"] for i in items], f"not only sensitive ones in {private}")
+            items.insert([i["id"] for i in items].index(before) + 1 if before else 0, x)
+        shared.write_text(json.dumps(items, indent=2, ensure_ascii=False))
+        private.unlink()
+
+
 def event_line(line):
     try:
         return json.loads(line, parse_float=str)
@@ -289,6 +303,8 @@ def sequence(seed):
                 shutil.copytree(base / "start", work / "smallcast")
             results = []
             for who, ops in zip(order, parts):
+                if who == "R" and order != "RRR":
+                    rejoin(work / "smallcast")
                 results += results_of(BLOOD if who == "B" else RUST, work, ops, home)
             if order == "RRR":
                 reference = results
@@ -297,9 +313,10 @@ def sequence(seed):
                 check(without_ties(op, want) == without_ties(op, got), f"{order} {op}\n  want {want}\n  got  {got}")
             (work / "smallcast").mkdir(exist_ok=True)
             (base / "RRR/smallcast").mkdir(exist_ok=True)
-            same_files(base / "RRR/smallcast", work / "smallcast")
             if order == "BBB" and not seeded:
                 private(work / "smallcast")
+            rejoin(work / "smallcast")
+            same_files(base / "RRR/smallcast", work / "smallcast")
     except Mismatch as e:
         return f"seed {seed}: {e}"
     shutil.rmtree(base)
@@ -635,7 +652,133 @@ def far_dates(base):
     check(got["b"] == got["r"] and len(got["b"][0]["daily_opens"]) == 4, f"{got}")
 
 
+SHARED, HIDDEN = "workspaces/w/snippets.json", "workspaces/w/snippets.private.json"
+
+
+def lists(shared, private=None):
+    return {SHARED: shared} | ({} if private is None else {HIDDEN: private})
+
+
+def plain(name, **more):
+    return SNIPPET | {"id": name, "name": name, "text": f"text of {name}", "rev": 1, "sensitive": False} | more
+
+
+def secret(name, after=None, **more):
+    return plain(name, sensitive=True) | ({} if after is None else {"placed_after": after}) | more
+
+
+def put(base, lists):
+    root = store_at(base)
+    for name, value in lists.items():
+        (root / name).write_text(json.dumps(value))
+    return root
+
+
+def seen(base):
+    return [(x["id"], x["text"], x["sensitive"]) for x in results_of(BLOOD, base, [{"op": "items"}])[0]["snippets"]]
+
+
+def named(root, name):
+    return [x["id"] for x in json.loads((root / name).read_text())]
+
+
+def in_two_files(base):
+    """What `snippets.json` and the private file hold, what the app shows, and what is in each after a save."""
+    a, b, one = plain("a"), plain("b"), lambda name, text=None, sensitive=False: (name, text or f"text of {name}", sensitive)
+    newer = lambda **more: plain("s", rev=3, text="new", **more)
+    cases = {
+        "in one list": (lists([secret("r"), a, secret("s"), b, secret("t")]), [one("r", None, True), one("a"), one("s", None, True), one("b"), one("t", None, True)], "ab", "rst"),
+        "copied but not removed": (lists([a, secret("s"), b], [secret("s", "a")]), [one("a"), one("s", None, True), one("b")], "ab", "s"),
+        "marked but not removed": (lists([a, plain("s"), b], [secret("s", "a", rev=2)]), [one("a"), one("s", None, True), one("b")], "ab", "s"),
+        "unmarked but not added": (lists([a, b], [secret("s", "a", rev=2, sensitive=False)]), [one("a"), one("s"), one("b")], "asb", ""),
+        "unmarked but not removed": (lists([a, plain("s", rev=2), b], [secret("s", "a", rev=2, sensitive=False)]), [one("a"), one("s"), one("b")], "asb", ""),
+        "older elsewhere": (lists([a, plain("s", text="old"), b], [secret("s", "a", rev=2)]), [one("a"), one("s", None, True), one("b")], "ab", "s"),
+        "as old elsewhere": (lists([a, plain("s", text="old"), b], [secret("s", "a")]), [one("a"), one("s", None, True), one("b")], "ab", "s"),
+        "newer elsewhere": (lists([a, newer(), b], [secret("s", "a", rev=2)]), [one("a"), one("s-kept", "text of s", True), one("s", "new"), one("b")], "asb", ["s-kept"]),
+        "newer and the same": (lists([a, plain("s", rev=3), b], [secret("s", "a", rev=2)]), [one("a"), one("s"), one("b")], "asb", ""),
+        "deleted elsewhere": (lists([a, newer(deleted=True), b], [secret("s", "a", rev=2)]), [one("a"), one("s-kept", "text of s", True), one("b")], "asb", ["s-kept"]),
+        "neighbour gone": (lists([a, b], [secret("s", "gone"), secret("t", "s")]), [one("a"), one("b"), one("s", None, True), one("t", None, True)], "ab", "st"),
+        "only private": (lists([], [secret("s", ""), secret("t", "s")]), [one("s", None, True), one("t", None, True)], "", "st"),
+    }
+    for number, (what, (files_there, shown, shared, private_ones)) in enumerate(cases.items()):
+        side = base / str(number)
+        side.mkdir()
+        root = put(side, files_there)
+        before = files(root)
+        check(seen(side) == shown, f"{what}: {seen(side)}")
+        check(files(root) == before, f"{what}: a look changed the files")
+        results_of(BLOOD, side, [{"op": "create_snippet", "name": "new", "text": "new"}])
+        check(named(root, SHARED)[:-1] == list(shared), f"{what}: shared {named(root, SHARED)}")
+        check((named(root, HIDDEN) if (root / HIDDEN).exists() else []) == list(private_ones), f"{what}: private")
+        check(seen(side)[:-1] == shown, f"{what}: after a save {seen(side)}")
+        check([x["id"] for x in json.loads((root / SHARED).read_text()) if x["sensitive"]] == [], what)
+
+
+def interrupted_move(base):
+    """The save stops between its files, where a crash could: the folder must show the old list or the new one."""
+    start = lists([plain("a"), plain("s"), plain("b")], [secret("t", "b")])
+    changes = {
+        "mark": {"op": "update_snippet", "id": "s", "sensitive": True, "text": "new"},
+        "unmark": {"op": "update_snippet", "id": "t", "sensitive": False, "text": "new"},
+    }
+    if sys.platform != "darwin":
+        return print("interrupted_move needs macOS: skipped")
+    for what, change in changes.items():
+        (base / what / "whole").mkdir(parents=True)
+        whole = put(base / what / "whole", start)
+        old = seen(base / what / "whole")
+        results_of(BLOOD, base / what / "whole", [change])
+        new = seen(base / what / "whole")
+        check(old != new and len(new) == 4, f"{what}: {new}")
+        for locked, want in (HIDDEN, old), (SHARED, new):
+            side = base / what / Path(locked).stem
+            side.mkdir()
+            root = put(side, start)
+            os.chflags(root / locked, 2)
+            check(results_of(BLOOD, side, [change]) == [{"error": True}], f"{what}: saved into a locked file")
+            check(seen(side) == want, f"{what} stopped at {locked}: {seen(side)}")
+            os.chflags(root / locked, 0)
+            if locked == SHARED:
+                # The crash after the second file: its new text is there, the private one still has both.
+                (root / SHARED).write_bytes(re.sub(rb'("updated_at": ")[^"]*', rb"\g<1>" + OLD.encode(), (whole / SHARED).read_bytes()))
+                check(seen(side) == new, f"{what} stopped after {locked}: {seen(side)}")
+            results_of(BLOOD, side, [{"op": "delete_snippet", "id": "a"}])
+            check(seen(side) == [x for x in want if x[0] != "a"], f"{what}: after another save {seen(side)}")
+
+
+def one_list_damaged(base):
+    for name in SHARED, HIDDEN:
+        for number, damage in enumerate([lambda data: data[:-1], lambda data: b"", lambda data: data.replace(b'"name"', b'"nom"')]):
+            side = base / f"{Path(name).stem}-{number}"
+            side.mkdir()
+            root = put(side, lists([plain("a")], [secret("s", "a")]))
+            (root / name).write_bytes(damage((root / name).read_bytes()))
+            before = files(root)
+            (side / "export.json").write_text(json.dumps(EXPORT))
+            asked = [{"op": "items"}, {"op": "create_snippet", "name": "x", "text": "x"}, {"op": "update_snippet", "id": "a", "sensitive": True}, {"op": "delete_snippet", "id": "s"}]
+            done, results = run(BLOOD, side, asked + [{"op": "import", "path": str(side / "export.json")}])
+            check(results == [{"error": True}] * 5 and str(root / name) in done.stderr, f"{name}: {results} {done.stderr}")
+            check(files(root) == before, f"{name}: files changed")
+
+
+def looked_at_during_moves(base):
+    root = put(base, lists([plain("a"), plain("s"), plain("b")]))
+    others = [base / f"reader{n}" for n in range(3)]
+    for side in others:
+        side.mkdir()
+        (side / "smallcast").symlink_to(root)
+    flips = [{"op": "update_snippet", "id": "s", "sensitive": n % 2 == 0} for n in range(150)]
+    with ThreadPoolExecutor(4) as pool:
+        moving = pool.submit(results_of, BLOOD, base, flips)
+        looks = [r for part in pool.map(lambda side: results_of(BLOOD, side, [{"op": "items"}] * 3000), others) for r in part]
+        check({"error": True} not in moving.result(), "a save failed")
+    orders = {tuple(x["id"] for x in look["snippets"]) for look in looks}
+    flags = {x["sensitive"] for look in looks for x in look["snippets"] if x["id"] == "s"}
+    check(orders == {("a", "s", "b")} and flags == {True, False}, f"{orders} {flags}")
+
+
 DAMAGE = [
+    in_two_files, interrupted_move, one_list_damaged, looked_at_during_moves,
     truncated, empty, missing_required, lone_surrogate, missing_optional, unknown_fields, half_written_temp, read_only,
     killed_mid_write, disk_full, two_writers, cut_event_line, missing_config, rev_at_maximum, append_on_full_disk, unreadable_event_line,
     too_large_setting, import_on_full_disk, import_beside_locked_file, modes, far_dates,
