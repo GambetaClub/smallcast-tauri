@@ -51,3 +51,4 @@ prepare partly
 echo '[{"id' > "$old/workspaces/default/snippets.json"
 run partly
 run quiet
+run hidden

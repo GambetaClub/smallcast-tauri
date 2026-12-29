@@ -2,6 +2,9 @@ namespace smallcast.check
 
 priv shareable extern service Mac {
     fn guard() = "ck_guard"
+    fn start_hidden() = "ck_start_hidden"
+    fn was_hidden() -> i32 = "ck_was_hidden"
+    fn hide() -> i32 = "ck_hide"
     fn board(mut name: [u8]) -> u64 = "ck_board"
     fn release_board() = "ck_release_board"
     fn login() -> i32 = "ck_login"

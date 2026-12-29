@@ -88,6 +88,9 @@ priv fn settle(mut r: Rig, desk: smallcast.Desk, ms: u64) needs { smallcast.Fron
 
 pub fn main() -> u8 {
     let failed = provide { std.sys.Host, std.tasks.PoolTasks, std.sys.ProcSys, ui.WindowHost, smallcast.NativeSys, rank.Libm, Keys, Mac, smallcast.Typist.Counter } {
+        let args = std.os.args()
+        let start_of: Option<str> = if args.len() == 2 && args[0] == "start" { .Some(args[1].clone()) } else { .None }
+        if start_of is .Some(what) && what == "hidden" { Mac.start_hidden() }
         smallcast.NativeSys.make_app()
         Mac.guard()
         let home = std.sys.Env.var("HOME") ?? ""
@@ -101,8 +104,6 @@ pub fn main() -> u8 {
         }
         let host = rig.panel.window.host_handle()
         let measuring = std.os.args().contains("measure")
-        let args = std.os.args()
-        let start_of: Option<str> = if args.len() == 2 && args[0] == "start" { .Some(args[1].clone()) } else { .None }
         if start_of is .Some(_) { board.watch(host) } else if !measuring { system_functions(mut rig, board) }
         let desk = smallcast.Desk.new(home, host, board)
         scope {

@@ -16,6 +16,8 @@ enum { MENU_OPEN = 1, MENU_QUIT = 2, MENU_PREFERENCES = 3 };
 void sc_make_app(void) {
     static id<NSObject> awake;
     [SmallcastApplication sharedApplication];
+    // Started hidden (`open -j`), AppKit holds back every window until the first unhide; after a later hide, showing one is enough.
+    [NSApp unhideWithoutActivation];
     awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Answer the shortcut at once"];
 }
 

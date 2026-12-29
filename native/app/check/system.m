@@ -9,6 +9,12 @@
 
 extern int32_t sc_key_for_v(TISInputSourceRef keyboard);
 extern CGEventRef sc_command_key(int32_t key, bool down);
+extern CFTypeRef _LSGetCurrentApplicationASN(void);
+extern OSStatus _LSSetApplicationInformationItem(int session, CFTypeRef app, CFStringRef key, CFTypeRef value, void *info);
+
+@interface NSApplication (Hiding)
+- (void)_doHide;
+@end
 
 static NSPasteboard *own;
 static NSArray<NSDraggingItem *> *dragged;
@@ -76,6 +82,27 @@ void ck_guard(void) {
     });
     Class window = [NSAlert new].window.class;
     for (NSString *name in @[ @"makeKeyAndOrderFront:", @"orderFront:", @"orderFrontRegardless" ]) class_replaceMethod(window, NSSelectorFromString(name), (IMP)nothing, "v@:@");
+}
+
+static bool unhidden;
+
+// What `open -j` leaves for -[NSApplication init] to read. macOS knows a process from its first question on.
+void ck_start_hidden(void) {
+    @autoreleasepool {
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{ @"NSTreatUnknownArgumentsAsOpen" : @"NO" }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) { unhidden = true; }];
+        ProcessSerialNumber number;
+        GetCurrentProcess(&number);
+        _LSSetApplicationInformationItem(-2, _LSGetCurrentApplicationASN(), CFSTR("LSLaunchedHidden"), kCFBooleanTrue, NULL);
+    }
+}
+
+int32_t ck_was_hidden(void) { return unhidden || NSApp.hidden; }
+
+// Where the hiding by macOS ends up; the hidden library refuses hide:.
+int32_t ck_hide(void) {
+    [NSApp _doHide];
+    return NSApp.hidden;
 }
 
 uint64_t ck_board(uint8_t *name, size_t room) {
