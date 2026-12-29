@@ -62,8 +62,15 @@ priv fn refuses(mut r: Rig, desk: smallcast.Desk, what: str, why: str) needs { A
     r.expect(desk, "$what: Escape goes back") { p => is_list(p) }
     pick(mut r, desk, "open preferences", "Open Preferences")
     r.expect(desk, "$what: Preferences says why it can save nothing") { p => says(p, why) && place(p, "Include snippets in search", "").is_none() }
+    note(mut r, times_said(r.panel, why) == 1, "$what: and says it once")
     tap(ESCAPE)
     r.expect(desk, "$what: Escape goes back from there too") { p => is_list(p) }
+}
+
+priv fn times_said(p: smallcast.Panel, text: str) -> u64 {
+    let times = 0u64
+    for i in 0..p.scene.slab.v.decl.len() { if name_at(p, i).contains(text) { times += 1 } }
+    times
 }
 
 priv fn finds_old_data(mut r: Rig, desk: smallcast.Desk, what: str) needs { App } {

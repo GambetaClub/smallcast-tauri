@@ -311,7 +311,8 @@ priv fn draw_screen(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
             bind_scroll(p, mut v)
             v.scope("report", { move m => Msg.Report(move m) }) { mut v => reports.draw(page, mut v, c) }
         }
-        if !p.launcher.error.is_empty() { look.banner(mut v, "trouble", p.launcher.error, c, Msg.CloseError) }
+        let is_said = p.launcher.view is .Preferences && p.preferences.is_none() && p.launcher.error == p.refusal
+        if !p.launcher.error.is_empty() && !is_said { look.banner(mut v, "trouble", p.launcher.error, c, Msg.CloseError) }
     }
 }
 
