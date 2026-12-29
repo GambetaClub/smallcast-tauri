@@ -1386,6 +1386,21 @@ def old_usage_log(base):
         check(a.ok("status")["dirty_count"] == 0, "not clean")
 
 
+def usage_log_in_unpushed_commits(base):
+    # An earlier build of this version committed it as it was.
+    for op in "sync", "pull", "force":
+        w = World(base / op, BLOOD)
+        a = w.first()
+        a.config["include_analytics"] = True
+        a.ok("init")
+        a.write(LOG, event("clipboard", f"{MARK} text"))
+        a.git("add", LOG)
+        a.git("commit", "--quiet", "-m", "smallcast: backup")
+        a.ok(op)
+        a.ok("sync")
+        check(w.show(LOG) == a.read(LOG) == event("clipboard", "Clipboard entry"), f"{op}: {a.read(LOG)}")
+
+
 def big_usage_log(base):
     w = World(base / "w", BLOOD)
     a = upgraded(old_backup(w))
@@ -1689,7 +1704,7 @@ CASES = [
     branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
     clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder, first_backup_after_upgrade, old_app_changed_it_meanwhile,
     old_app_left_commits_behind, never_seen_branch, marked_later, unmarked, marked_here_changed_there, damaged_snippets,
-    old_usage_log, big_usage_log, usage_log_left_out_again,
+    old_usage_log, usage_log_in_unpushed_commits, big_usage_log, usage_log_left_out_again,
     nothing_to_do_after_a_backup, two_times_never_conflict,
 ]
 if MAC:
