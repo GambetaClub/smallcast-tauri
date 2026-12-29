@@ -150,7 +150,7 @@ priv fn find(desk: Desk, number: u64, request: launcher.Request) -> launcher.Inp
         .OpenLogs { container, .. } => live.perform([live.container_logs(container, live.preferred_terminal())?])?
         .System { action, .. } => live.perform([live.system_action(action)])?
         .CopyImage { path, .. } => desk.board.copy_picture(path)?
-        .CopySkill { path, .. } => desk.board.copy_text(store.skill_body(path)?)
+        .CopySkill { path, .. } => desk.board.copy_text(store.skill_body(path)?, false)
         _ => ()
     }
     .Done(number)

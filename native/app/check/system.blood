@@ -77,8 +77,14 @@ priv fn clipboard(mut r: Rig, files: str, board: smallcast.Pasteboard) needs { u
         let _ = other(["copy", board.name.clone(), "secret", "org.nspasteboard.$kind"])
         note(mut r, next_copy(mut r, 1200) == "nothing", "a copy marked $kind is left out")
     }
-    board.copy_text("snippet é")
-    note(mut r, next_copy(mut r, 2000) == "snippet é", "the app's own copy is seen too")
+    for text in ["one snippet", "another snippet"] {
+        board.copy_text(text, true)
+        note(mut r, next_copy(mut r, 1200) == "nothing", "a private copy of the app's own is left out")
+    }
+    let _ = other(["copy", board.name.clone(), "one snippet"])
+    note(mut r, next_copy(mut r, 2000) == "one snippet", "the same text copied by the user is seen")
+    board.copy_text("snippet é", false)
+    note(mut r, next_copy(mut r, 2000) == "snippet é", "another copy of the app's own is seen too")
     note(mut r, other(["read", board.name.clone()]) == "public.utf8-plain-text=snippet é", "a text is copied as text only")
     for (file, kind) in [("one.png", "public.png"), ("turned.JPG", "public.jpeg")] {
         let path = std.path.join(files, file)

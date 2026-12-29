@@ -117,7 +117,7 @@ priv fn measure(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard) n
     while r.panel.shown { let _ = r.panel.turn(desk, 100) }
     std.sys.Stdio.eprintln("HIDDEN")
     rest(mut r, desk, "hidden and idle", 30)
-    board.copy_text("something copied earlier")
+    board.copy_text("something copied earlier", false)
     board.watch(r.panel.window.host_handle())
     rest(mut r, desk, "hidden and watching the clipboard", 30)
     icons(mut r, desk)

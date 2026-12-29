@@ -33,8 +33,9 @@ priv fn take(of: u32) -> Option<str> needs { NativeSys } {
     (try std.text.from_utf8_slice(std.buf.slice<u8>(text, 0, length))).ok()
 }
 
-pub fn Pasteboard.copy_text(p: Pasteboard, text: str) needs { NativeSys } {
-    NativeSys.copy_text(std.bytes.of_str(p.name), std.bytes.of_str(text))
+/// The watcher does not report a `private` copy.
+pub fn Pasteboard.copy_text(p: Pasteboard, text: str, private: bool) needs { NativeSys } {
+    NativeSys.copy_text(std.bytes.of_str(p.name), std.bytes.of_str(text), if private { 1 } else { 0 })
 }
 
 // Reads the file, so never on the main thread. A file that is no PNG or JPEG is copied as its path.

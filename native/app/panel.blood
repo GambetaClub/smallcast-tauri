@@ -208,16 +208,11 @@ priv fn Panel.save_log(mut p: Panel, desk: Desk) {
     if p.log.len() > 0 { let _ = desk.chores.try_send(.Log(std.mem.take(mut p.log))) }
 }
 
-priv fn Panel.put_on_board(p: Panel, desk: Desk, text: str, private: bool) needs { NativeSys } {
-    if private { let _ = desk.chores.try_send(.Own(text.clone())) }
-    p.board.copy_text(text)
-}
-
 priv fn Panel.serve_form(mut p: Panel, desk: Desk, move request: forms.Request) needs { Front } {
     let form = p.palette.form_number
     match move request {
         .Cancel => p.step(desk, .Back)
-        .Copy { text } => p.put_on_board(desk, text, p.palette.form is .Some(f) && f.sensitive)
+        .Copy { text } => p.board.copy_text(text, p.palette.form is .Some(f) && f.sensitive)
         .ReadPrefill => p.board.read_text(p.window.host_handle(), form, PREFILL)
         .ReadPaste => p.board.read_text(p.window.host_handle(), form, PASTE)
         other => { let _ = desk.chores.try_send(.Keep { form, request: move other }) }
@@ -250,7 +245,7 @@ priv fn Panel.report(mut p: Panel, desk: Desk, move msg: reports.Msg) needs { Fr
                 let _ = desk.chores.try_send(.SumUp)
             }
             .ClearAnalytics => { let _ = desk.chores.try_send(.ClearLog) }
-            .Copy { text } => p.put_on_board(desk, text, false)
+            .Copy { text } => p.board.copy_text(text, false)
             .ShowError { why } => p.palette.wishes.push(.Step(.Notice(why)))
             .Close => p.palette.wishes.push(.Step(.Back))
         }
@@ -305,7 +300,7 @@ priv fn Panel.carry(mut p: Panel, desk: Desk) needs { Front } {
         match request {
             .Hide => p.hide()
             .CopyText { text, private, .. } => {
-                p.put_on_board(desk, text, private)
+                p.board.copy_text(text, private)
                 p.palette.wishes.push(.Step(.Done(number)))
             }
             .Paste { .. } => p.palette.wishes.push(.Step(match (try Typist.paste()) {

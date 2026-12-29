@@ -45,6 +45,9 @@ void sc_deliver(uint32_t to, NSData *text, uint64_t host, uint64_t event, int64_
     blood_ui_post_event(host, event, 0, a, b);
 }
 
+// The count that the last copy of the app's own gave its pasteboard. Only the queue touches it.
+static NSInteger own_copy = -1;
+
 void sc_watch_pasteboard(const uint8_t *name, size_t length, uint64_t host, uint64_t event) {
     static dispatch_source_t watch;
     NSString *which = sc_string(name, length);
@@ -59,7 +62,7 @@ void sc_watch_pasteboard(const uint8_t *name, size_t length, uint64_t host, uint
         // An app that is copying clears first, which already gives the new count.
         if (types.count == 0) return;
         seen = count;
-        if (is_private(types)) return;
+        if (count == own_copy || is_private(types)) return;
         sc_deliver(COPIES, first_text(from), host, event, 0, 0);
     });
     dispatch_activate(watch);
@@ -90,10 +93,14 @@ static void put_text(NSPasteboard *into, NSString *text) {
     [into setString:text forType:NSPasteboardTypeString];
 }
 
-void sc_copy_text(const uint8_t *name, size_t name_length, const uint8_t *bytes, size_t length) {
+void sc_copy_text(const uint8_t *name, size_t name_length, const uint8_t *bytes, size_t length, int32_t unseen) {
     @autoreleasepool {
         NSString *which = sc_string(name, name_length), *text = sc_string(bytes, length);
-        dispatch_async(sc_pasteboard_queue(), ^{ put_text(board(which), text); });
+        dispatch_async(sc_pasteboard_queue(), ^{
+            NSPasteboard *into = board(which);
+            put_text(into, text);
+            if (unseen) own_copy = into.changeCount;
+        });
     }
 }
 

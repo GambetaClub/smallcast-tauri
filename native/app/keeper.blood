@@ -4,8 +4,6 @@ namespace smallcast
 pub enum Chore {
     Ask { request: launcher.Request }
     Copied { text: str }
-    /// The app itself is about to copy this, which must not count as a copy of the user's.
-    Own { text: str }
     Recents { recents: rank.Recents }
     Zoom { zoom: f64 }
     Log { events: Vec<store.Event> }
@@ -94,11 +92,6 @@ priv fn Keeper.write(mut k: Keeper, desk: Desk, move chore: Chore) needs { Files
         .Copied { text } => {
             let c = k.take_clipboard(desk)?
             c.record(text)?
-            k.clipboard = .Some(c)
-        }
-        .Own { text } => {
-            let c = k.take_clipboard(desk)?
-            c.suppress_next(text)
             k.clipboard = .Some(c)
         }
         .Recents { recents } => save_recents(k.folder, recents)?
