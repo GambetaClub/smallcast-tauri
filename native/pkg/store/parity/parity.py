@@ -97,18 +97,14 @@ def rejoin(root):
 
 def rejoin_synced(root):
     config, state = root / "config.json", root / "backup_state.json"
-    if not config.exists():
+    if not state.exists():
         return
     text = json.loads(config.read_text())
-    backup = text.get("backup", {})
-    # Only a config that a program has saved has every setting.
-    if "auto_interval_min" in backup and "last_synced_ms" not in backup:
-        check("last_error" not in backup, f"{backup}")
-        values = json.loads(state.read_text()) if state.exists() else {"last_synced_ms": None, "last_error": None}
-        backup |= values
-        text["backup"] = {k: backup.pop(k) for k in ["enabled", "remote", "branch", "include_analytics", "last_synced_ms", "last_error", "auto_interval_min"]} | backup
-        config.write_text(json.dumps(text, indent=2, ensure_ascii=False))
-        state.unlink(missing_ok=True)
+    backup = text["backup"]
+    check(backup["last_synced_ms"] is None and backup["last_error"] is None, f"the last backup is in the settings: {backup}")
+    backup.update(json.loads(state.read_text()))
+    config.write_text(json.dumps(text, indent=2, ensure_ascii=False))
+    state.unlink()
 
 
 def event_line(line):
@@ -448,7 +444,7 @@ def unknown_fields(base):
             path = root / name
             path.write_text(re.sub(r"\{(?=\")", "{" + text + ", ", path.read_text()).replace('"screenshot_dirs"', f'"backup": {{{text}}}, "screenshot_dirs"'))
         results_of(program, base / side, sum(changed.values(), []))
-    known_only = lambda pairs: ("object", [p for p in pairs if p[0] not in extra + ["last_synced_ms", "last_error"]])
+    known_only = lambda pairs: ("object", [p for p in pairs if p[0] not in extra])
     for name in STORE:
         ours, theirs = (mask((base / side / "smallcast" / name).read_text()) for side in "br")
         check("future" not in theirs, f"{name}: the Rust version now keeps unknown fields")
@@ -801,7 +797,7 @@ def last_backup_kept_apart(base):
     check(told() == {"last_synced_ms": 5, "last_error": "e"} and not state.exists(), "the old place is not read")
     results_of(BLOOD, base, [{"op": "set_config", "last_synced_ms": 6}])
     settings = json.loads((root / "config.json").read_text())["backup"]
-    check(not [k for k in settings if k.startswith("last")] and settings["later"] == [1], f"{settings}")
+    check(settings["last_synced_ms"] is None and settings["last_error"] is None and settings["later"] == [1], f"{settings}")
     check(told() == {"last_synced_ms": 6, "last_error": "e"} == json.loads(state.read_text()), f"{told()}")
     before = (root / "config.json").read_bytes()
     results_of(BLOOD, base, [{"op": "set_config", "last_synced_ms": None, "last_error": None}])

@@ -21,8 +21,31 @@ pub fn separate_synced(root: str) needs { std.sys.Fs } fails { std.sys.IoError }
     write(config_path(root), apart.0)?
 }
 
+// The fields stay, as null: the old app writes them too.
 priv fn without_synced(v: std.json.Value) -> Option<(std.json.Value, Synced)> {
-    try { split_synced(v)? } catch { Shape { .. } => .None }
+    let .Object { keys, values } = v else { return .None }
+    let synced = Synced { last_synced_ms: .None, last_error: .None }
+    let found = false
+    let whole = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "backup" && values[i] is .Object { keys: names, values: settings } {
+            let backup = std.json.object()
+            for n in 0..names.len() {
+                let is_time = names[n] == "last_synced_ms"
+                if settings[n].is_null() || !(is_time || names[n] == "last_error") {
+                    backup.push(names[n], settings[n])
+                    continue
+                }
+                if is_time { synced.last_synced_ms = settings[n].as_u64() } else { synced.last_error = settings[n].as_str() }
+                backup.push(names[n], .Null)
+                found = true
+            }
+            whole.push(keys[i], backup.finish())
+        } else {
+            whole.push(keys[i], values[i])
+        }
+    }
+    if found { .Some((whole.finish(), synced)) } else { .None }
 }
 
 // A damaged one only loses the time of the last backup.

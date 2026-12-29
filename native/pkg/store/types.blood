@@ -241,23 +241,6 @@ priv fn BackupConfig.to_json(b: BackupConfig) -> std.json.Value {
     finish(move o, b.extra)
 }
 
-priv fn split_synced(v: std.json.Value) -> Option<(std.json.Value, Synced)> fails { Shape } {
-    let Fields { rest: members } = Fields.of(v, "config")?
-    let .Some(i) = members.find_index { m => m.key == "backup" } else { return .None }
-    let backup = Fields.of(members[i].value, "backup")?
-    let before = backup.rest.len()
-    let last_synced_ms = backup.take("last_synced_ms")?
-    let last_error = backup.take("last_error")?
-    let Fields { rest: others } = move backup
-    if others.len() == before { return .None }
-    members[i].value = finish(std.json.object(), others)
-    let synced = Synced {
-        last_synced_ms: if last_synced_ms is .Some(n) { n.as_u64() } else { .None },
-        last_error: if last_error is .Some(e) { e.as_str() } else { .None },
-    }
-    .Some((finish(std.json.object(), members), synced))
-}
-
 priv fn config_of(v: std.json.Value, home: str) -> Config needs { std.sys.Fs } fails { Shape, std.sys.IoError } {
     let f = Fields.of(v, "config")?
     let active_workspace = f.text("active_workspace")?

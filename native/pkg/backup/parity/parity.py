@@ -1359,6 +1359,11 @@ def settings_with_a_time(m, at, **more):
     m.write("config.json", m.load("config.json") | {"backup": m.config | {"last_synced_ms": at, "last_error": None}} | more)
 
 
+def has_no_time(settings):
+    backup = json.loads(settings)["backup"]
+    check(backup["last_synced_ms"] is None and backup["last_error"] is None, f"the last backup is in the settings: {settings}")
+
+
 def nothing_to_do_after_a_backup(base):
     for before in None, 1000:
         w = World(base / str(before), BLOOD)
@@ -1379,13 +1384,14 @@ def nothing_to_do_after_a_backup(base):
                 now += HOUR
                 check(a.ok("round", ask={"now": now}) is False, "backed up without a change")
             check(w.commits() == commits, f"{w.commits() - commits} commits for nothing")
-        check("last_" not in w.show("config.json"), w.show("config.json"))
+        has_no_time(w.show("config.json"))
         w.remote.rename(w.base / "away")
         a.write("themes/x.json", {})
         now += HOUR
         a.ok("round", ask={"now": now})
         (w.base / "away").rename(w.remote)
-        check("does not appear" in a.load("backup_state.json")["last_error"] and "last_" not in a.read("config.json"), "the error")
+        check("does not appear" in a.load("backup_state.json")["last_error"], "the error")
+        has_no_time(a.read("config.json"))
         a.ok("round", ask={"now": now})
         check(a.ok("status")["dirty_count"] == a.ok("status")["ahead"] == 0, "the error counts as a change")
 
@@ -1424,7 +1430,7 @@ def two_times_never_conflict(base):
         b.ok("sync")
         check(a.load("themes/b.json") == b.load("themes/a.json") == {"n": 4}, "the machines did not meet")
         a.ok("sync")
-        check("last_" not in w.show("config.json"), "a time is in the backup")
+        has_no_time(w.show("config.json"))
 
 
 def killed_after_upgrade(when, first, base):
