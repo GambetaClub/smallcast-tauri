@@ -148,7 +148,7 @@ Everything is in `~/Library/Application Support/smallcast-blood`, in plain files
 - `workspaces/default/snippets.json` and `quicklinks.json`, `config.json`, `recents.json`, `zoom.json`.
 - `snippets.private.json`, next to `snippets.json`, has the snippets you mark sensitive. They are hidden on screen, but not encrypted on disk.
 - `clipboard.json` has the last 200 texts you copied. Texts over 50,000 bytes and copies that a password manager marks as secret are not kept.
-- `analytics.jsonl` is the search log. It can hold what you typed in the search field, and it holds the names of what you ran, snippets included. It has no clipboard text. Show Analytics reads it and can delete it.
+- `analytics.jsonl` is the search log. It can hold what you typed in the search field, and it holds the names of what you ran, snippets included. smallcast writes no clipboard text to it, but lines copied from the Tauri version can have some. Show Analytics reads it and can delete it.
 - `recommender_state.json` exists only if you turn on the ranking that learns.
 
 smallcast has no telemetry and no update check. It uses the network in two cases:
