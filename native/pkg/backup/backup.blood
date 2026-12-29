@@ -106,8 +106,6 @@ pub fn status(root: str, c: store.BackupConfig) -> Status
     }
 }
 
-pub fn repository(root: str) -> str { git_dir(root) }
-
 // HEAD, not the folder: a setup killed early leaves the folder without a repository in it.
 priv fn is_initialized(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.exists(std.path.join(git_dir(root), "HEAD"))?

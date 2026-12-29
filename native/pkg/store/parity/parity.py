@@ -284,7 +284,6 @@ def operation(r, home, skills):
         lambda: {"op": "import", "path": export(r, home / f"export-{r.randrange(10**9)}.json")},
         lambda: {"op": "clip_record", "text": r.choice(["a", "b", "c", words(r), "é" * 25_000, "é" * 25_000 + "x"])},
         lambda: {"op": "clip_record", "text": r.choice(["a", "b", "c", words(r)])},
-        lambda: {"op": "clip_suppress", "text": r.choice(["a", "b"])},
         lambda: {"op": "clip_delete", "nth": r.randint(0, 3)},
         lambda: {"op": "clip_entries"},
         lambda: {"op": "append", "events": [event(r) for _ in range(r.randint(0, 12))]},

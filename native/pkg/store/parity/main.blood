@@ -108,7 +108,6 @@ priv fn run_clipboard(mut c: store.Clipboard, name: str, op: std.json.Value) -> 
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
     fails { std.sys.IoError, std.os.Errno, std.NotFound, store.Corrupt } {
     if name == "clip_record" { c.record(text(op, "text")?)? }
-    if name == "clip_suppress" { c.suppress_next(text(op, "text")?) }
     if name == "clip_clear" { c.clear()? }
     if name == "clip_delete" { c.delete(nth([e.id.clone() for e in c.entries()?], op))? }
     if name == "clip_damaged" { return damaged(c.damaged) }

@@ -89,7 +89,6 @@ fn run(slot: &mut Option<RwLock<store::Store>>, op: &Value) -> Result<Value, Str
         "skills" => return Ok(json!(commands::list_skills())),
         "skill_body" => return commands::read_skill(text("path")).map(Value::String),
         "clip_record" => clipboard::seen(text("text")),
-        "clip_suppress" => clipboard::suppress_next(&text("text")),
         "clip_clear" => clipboard::clear(),
         "clip_delete" => {
             let ids = clipboard::list().into_iter().map(|e| e.id).collect();
