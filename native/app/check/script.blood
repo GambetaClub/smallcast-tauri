@@ -64,6 +64,7 @@ priv fn script(mut r: Rig, desk: smallcast.Desk) needs { App } {
     r.expect(desk, "typing saf puts Safari first") { p => p.palette.launcher.query == "saf" && title_of(p, 0) == "Safari" && p.palette.launcher.selected == 0 }
     tap(ENTER)
     does(mut r, desk, "Enter opens Safari and hides the panel", "open /Applications/Safari.app\n")
+    r.expect(desk, "and is noted as used") { p => p.palette.launcher.recents.items.any { i => i.key.contains("Safari") } }
 
     Keys.shortcut(smallcast.OPEN_SHORTCUT)
     r.expect(desk, "reopening gives an empty query with the last used first") { p => p.shown && p.palette.query.value == "" && p.palette.launcher.selected == 0 && title_of(p, 0) == "Safari" }
