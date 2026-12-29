@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+../../../old-app.sh
 : "${BLOOD:=blood}"
 mkdir -p .build
 npm ci --silent

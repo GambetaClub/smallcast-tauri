@@ -1,14 +1,13 @@
 #!/bin/sh
 set -eu
 app=$(cd "$(dirname "$0")" && pwd)
-icons=$app/../../desktop/src-tauri/icons
 bundle="$app/build/smallcast.app"
 PATH=$HOME/.blood/bin:$PATH
 cd "$app"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 blood build --release smallcast.main -o "$bundle/Contents/MacOS/smallcast-blood"
-cp "$icons/tray.png" "$icons/icon.icns" "$bundle/Contents/Resources/"
+cp resources/tray.png resources/icon.icns "$bundle/Contents/Resources/"
 cat > "$bundle/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
