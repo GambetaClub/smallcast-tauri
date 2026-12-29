@@ -1,0 +1,54 @@
+namespace live
+
+pub struct Container { pub id: str, pub name: str, pub image: str, pub status: str, pub ports: str }
+
+pub struct BadId { pub id: str }
+
+pub fn list_containers() -> Vec<Container> needs { Programs } {
+    let out: Vec<Container> = []
+    for line in lines_of("docker", ["ps", "--format", "{{json .}}"], within(3)) {
+        let .Ok(v) = try parse(trim(line)) else { continue }
+        out.push(Container {
+            id: text_at(v, "ID"), name: text_at(v, "Names"), image: text_at(v, "Image"),
+            status: text_at(v, "Status"), ports: text_at(v, "Ports"),
+        })
+    }
+    out
+}
+
+/// Any `app` but iTerm2 means Terminal.
+pub fn container_shell(id: str, app: Terminal) -> Action fails { BadId } {
+    in_terminal("docker exec -it ${safe_id(id)?} /bin/sh -c 'exec bash || exec sh'", app)
+}
+
+pub fn container_logs(id: str, app: Terminal) -> Action fails { BadId } {
+    in_terminal("docker logs -f --tail 200 ${safe_id(id)?}", app)
+}
+
+pub fn preferred_terminal() -> Terminal needs { std.sys.Fs } {
+    if exists("/Applications/iTerm.app") { .ITerm2 } else { .Terminal }
+}
+
+priv fn safe_id(id: str) -> str fails { BadId } {
+    if !is_plain(id, "-_.") || id.starts_with("-") { fail BadId { id: id.clone() } }
+    id.clone()
+}
+
+priv fn in_terminal(command: str, app: Terminal) -> Action {
+    let text = command.replace("\\", "\\\\").replace("\"", "\\\"")
+    if app is .ITerm2 {
+        return osascript(r#"tell application "iTerm2"
+  activate
+  if (count of windows) is 0 then
+    create window with default profile
+  else
+    tell current window to create tab with default profile
+  end if
+  tell current session of current window to write text "{cmd}"
+end tell"#.replace("{cmd}", text))
+    }
+    osascript(r#"tell application "Terminal"
+  activate
+  do script "{cmd}"
+end tell"#.replace("{cmd}", text))
+}

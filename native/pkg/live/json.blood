@@ -1,0 +1,35 @@
+namespace live
+
+priv struct Shape { why: str }
+
+// Only `Doc` can refuse a lone surrogate.
+priv fn parse(bytes: [u8]) -> std.json.Value fails { std.json.Bad } {
+    std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject })?
+    std.json.Value.parse_bytes(bytes)?
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(s) = v.get_view(key) else { return "" }
+    s.as_str() ?? ""
+}
+
+priv fn need_text(v: std.json.Value, key: str) -> str fails { Shape } {
+    let .Some(s) = v.get_view(key) else { fail Shape { why: "no `$key`" } }
+    s.as_str() ?? fail Shape { why: "`$key` is not a string" }
+}
+
+priv fn maybe_text(v: std.json.Value, key: str) -> str fails { Shape } {
+    if v.get_view(key).is_none() { "" } else { need_text(v, key)? }
+}
+
+priv fn each(v: std.json.Value, key: str) -> Vec<std.json.Value> fails { Shape } {
+    let .Some(list) = v.get_view(key) else { return [] }
+    elements(list)?
+}
+
+priv fn elements(v: std.json.Value) -> Vec<std.json.Value> fails { Shape } {
+    match v {
+        .List { items } => [items[i].clone() for i in 0..items.len()],
+        _ => fail Shape { why: "not a list" }
+    }
+}

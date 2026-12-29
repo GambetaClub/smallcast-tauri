@@ -1,0 +1,53 @@
+namespace look
+
+pub struct Colors {
+    pub back: ui.Color,
+    pub active: ui.Color,
+    pub ink: ui.Color,
+    pub dim: ui.Color,
+    pub faint: ui.Color,
+    pub line: ui.Color,
+    pub line_strong: ui.Color,
+    pub fill_1: ui.Color,
+    pub fill_2: ui.Color,
+    pub fill_3: ui.Color,
+    pub fill_4: ui.Color,
+    pub accent: ui.Color,
+    pub warn: ui.Color,
+    pub danger: ui.Color,
+    pub danger_ink: ui.Color,
+    pub danger_back: ui.Color,
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+// The GPU blends in linear light, CSS does not: mixed here, a faint line is as faint as in the old app.
+priv fn mix(back: ui.Color, ink: ui.Color, strength: f32) -> ui.Color { ui.Color.over_srgb(back, ink, strength) }
+
+pub fn Colors.tint(c: Colors, ink: ui.Color, strength: f32) -> ui.Color { mix(c.back, ink, strength) }
+
+pub fn colors(light: bool) -> Colors {
+    if light {
+        let back = rgb(0xffffff)
+        let shade = rgb(0x17181a)
+        Colors {
+            back, active: rgb(0xf1f1f0), ink: shade, dim: rgb(0x6f6e68), faint: rgb(0x85847e),
+            line: mix(back, shade, 0.10), line_strong: mix(back, shade, 0.22),
+            fill_1: mix(back, shade, 0.03), fill_2: mix(back, shade, 0.05),
+            fill_3: mix(back, shade, 0.07), fill_4: mix(back, shade, 0.10),
+            accent: rgb(0x2f6fed), warn: rgb(0xb8431c),
+            danger: rgb(0xe11d48), danger_ink: rgb(0x9f1239), danger_back: rgb(0xfff1f2),
+        }
+    } else {
+        let back = rgb(0x171717)
+        let shade = rgb(0xffffff)
+        Colors {
+            back, active: rgb(0x262626), ink: rgb(0xf5f5f5), dim: rgb(0xa3a3a3), faint: rgb(0x8a8a8a),
+            line: mix(back, shade, 0.10), line_strong: mix(back, shade, 0.24),
+            fill_1: mix(back, shade, 0.03), fill_2: mix(back, shade, 0.06),
+            fill_3: mix(back, shade, 0.09), fill_4: mix(back, shade, 0.12),
+            accent: rgb(0x6b9bf7), warn: rgb(0xf0a070),
+            danger: rgb(0xfb7185), danger_ink: rgb(0xfecdd3), danger_back: rgb(0x3b0d17),
+        }
+    }
+}

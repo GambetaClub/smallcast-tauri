@@ -1,0 +1,81 @@
+namespace smallcast.check
+
+/// One start of the app, in a home folder that `starts.sh` has prepared for `what`.
+priv fn starts(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard, what: str) needs { App, std.sys.Host } {
+    r.expect(desk, "$what: the lists are loaded") { p => p.palette.launcher.lists.apps.len() > 0 }
+    settle(mut r, desk, 100)
+    open(mut r, desk)
+    settle(mut r, desk, 100)
+    let error = r.panel.palette.launcher.error.clone()
+    match what {
+        "copied" => {
+            note(mut r, error.is_empty(), "copied: no notice: \"$error\"")
+            r.expect(desk, "copied: the recent item of the old app is the first row") { p => title_of(p, 0) == "Old docs" }
+            finds_old_data(mut r, desk, what)
+        }
+        "partly" => note(mut r, error.starts_with("Not everything came over") && error.contains("snippets.json"), "partly: one notice names what is missing: \"$error\"")
+        "quiet" => note(mut r, error.is_empty(), "quiet: no notice again: \"$error\"")
+        "damaged" => {
+            note(mut r, error.starts_with("config.json could not be read"), "damaged: a notice names the config: \"$error\"")
+            enter(mut r, desk, "clipboard history", "Show Clipboard History")
+            r.expect(desk, "damaged: the clipboard list adds its own") { p => p.palette.launcher.error.contains("\nclipboard.json could not be read") }
+            tap(ESCAPE)
+            tap(ESCAPE)
+            refuses(mut r, desk, what, "config.json could not be read")
+        }
+        "spoiled" => {
+            note(mut r, error.is_empty(), "spoiled: at first all is well: \"$error\"")
+            pick(mut r, desk, "open preferences", "Open Preferences")
+            r.expect(desk, "spoiled: Preferences shows") { p => place(p, "Connect", "").is_some() }
+            let config = std.path.join(r.home, "${smallcast.DATA}/config.json")
+            note(mut r, (try std.sys.write_text(config, "{\"active")).is_ok(), "spoiled: the config is damaged meanwhile")
+            press(mut r, desk, "Connect")
+            r.expect(desk, "spoiled: the backup cannot note its end, and Preferences says why nothing is saved") { p => p.palette.launcher.error.contains("config.json could not be read") && says(p, "config.json could not be read") && place(p, "Connect", "").is_none() }
+            escape(mut r, desk)
+            refuses(mut r, desk, what, "config.json could not be read")
+        }
+        _ => {
+            note(mut r, error.contains("could not be copied") && error.contains("tries again"), "$what: a notice says so: \"$error\"")
+            note(mut r, find_row(r.panel, "Old reply").is_none(), "$what: no old snippet is shown")
+            let _ = other(["copy", board.name.clone(), "copied while nothing may be saved"])
+            Keys.press(24, COMMAND, '=')
+            r.expect(desk, "$what: the panel works") { p => p.palette.zoom > 1.0 }
+            refuses(mut r, desk, what, "could not be copied")
+        }
+    }
+    close(mut r, desk)
+}
+
+/// The list says at every opening why nothing is saved, and so do the forms and Preferences.
+priv fn refuses(mut r: Rig, desk: smallcast.Desk, what: str, why: str) needs { App } {
+    close(mut r, desk)
+    open(mut r, desk)
+    r.expect(desk, "$what: the next opening says so again") { p => is_list(p) && p.palette.launcher.error.contains(why) }
+    command(N)
+    r.expect(desk, "$what: a form opens") { p => p.palette.form.is_some() }
+    typed("Not to be saved")
+    tab_to(mut r, desk, .Text, "the text")
+    typed("a text")
+    command(ENTER)
+    r.expect(desk, "$what: it refuses to save and says why") { p => p.palette.form is .Some(f) && f.error.contains(why) && !f.saving }
+    tap(ESCAPE)
+    r.expect(desk, "$what: Escape goes back") { p => is_list(p) }
+    pick(mut r, desk, "open preferences", "Open Preferences")
+    r.expect(desk, "$what: Preferences says why it can save nothing") { p => says(p, why) && place(p, "Include snippets in search", "").is_none() }
+    note(mut r, times_said(r.panel, why) == 1, "$what: and says it once")
+    tap(ESCAPE)
+    r.expect(desk, "$what: Escape goes back from there too") { p => is_list(p) }
+}
+
+priv fn times_said(p: smallcast.Panel, text: str) -> u64 {
+    let times = 0u64
+    for i in 0..p.scene.slab.v.decl.len() { if name_at(p, i).contains(text) { times += 1 } }
+    times
+}
+
+priv fn finds_old_data(mut r: Rig, desk: smallcast.Desk, what: str) needs { App } {
+    typed("old")
+    r.expect(desk, "$what: the old snippet and quicklink are found") { p => find_row(p, "Old reply").is_some() && find_row(p, "Old docs").is_some() }
+    tap(ESCAPE)
+    r.expect(desk, "$what: Escape empties the field") { p => p.palette.query.value.is_empty() }
+}

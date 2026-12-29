@@ -1,0 +1,47 @@
+namespace live
+
+pub struct GitInfo { pub is_repo: bool = false, pub branch: Option<str> = Option.None, pub dirty: bool = false }
+
+pub fn git_info(dir: str) -> GitInfo needs { Programs } { git_info_within(dir, within(3)) }
+
+priv fn git_info_within(dir: str, limit: Limit) -> GitInfo needs { Programs } {
+    if dir.is_empty() { return GitInfo {} }
+    let .Some(silenced) = without_programs(dir, limit) else { return GitInfo {} }
+    let args: Vec<str> = ["-C", dir.clone(), "-c", "color.ui=never"]
+    args.append_move(silenced)
+    args.append_move(["status", "-b", "--porcelain=v2", "--ignore-submodules=dirty"])
+    let .Ok(status) = try ask_git(args, limit) else { return GitInfo {} }
+    if !(status.exit is .Code { code: 0 }) { return GitInfo {} }
+    let info = GitInfo { is_repo: true }
+    for line in std.text.from_utf8_lossy(status.out).lines() {
+        if after(line, "# branch.head ") is .Some(name) {
+            if name != "(detached)" { info.branch = .Some(name.to_owned()) }
+        } else if !line.starts_with("#") {
+            info.dirty = true
+        }
+    }
+    info
+}
+
+// Git may not ask for a password, write to the repository, or fetch an object it lacks.
+priv fn ask_git(args: Vec<str>, limit: Limit) -> Ran needs { Programs } fails { Failed } {
+    ask_with(["LC_ALL=en_US.UTF-8", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL="], "git", args, limit)?
+}
+
+// `git status` starts the file watcher and the filters that a repository's config names, and `git` inside its submodules.
+priv fn without_programs(dir: str, limit: Limit) -> Option<Vec<str>> needs { Programs } {
+    let ran = try ask_git(["-C", dir.clone(), "config", "-z", "--name-only", "--get-regexp", "^filter\\."], limit)
+    let .Ok(filters) = ran else { return .None }
+    // 1 means there are none.
+    if !(filters.exit is .Code { code: 0 } || filters.exit is .Code { code: 1 }) { return .None }
+    let args: Vec<str> = ["-c", "core.fsmonitor=false"]
+    let .Ok(names) = try filters.out.to_str() else { return .None }
+    for name in names.split("\0") {
+        if name.is_empty() { continue }
+        // `-c` ends a name at its first `=`, so this filter could not be turned off.
+        if name.contains("=") { return .None }
+        args.push("-c")
+        args.push("$name=")
+    }
+    .Some(args)
+}

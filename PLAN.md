@@ -1,5 +1,7 @@
 # smallcast — Plan
 
+> This is about the old Tauri app. For the app in `native/`, read [CLAUDE.md](CLAUDE.md) and [docs/adr](docs/adr).
+
 A personal launcher with a global hotkey, focused on **snippets** and **quicklinks**. Local-first, syncable across devices via Cloudflare. Designed so an MCP server and Chrome extension can plug into the same store later.
 
 ## Scope

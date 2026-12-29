@@ -1,0 +1,130 @@
+namespace live
+
+pub struct PullRequest {
+    pub repo: str,
+    pub number: u64,
+    pub title: str,
+    pub author: str,
+    pub url: str,
+    pub created_at: str,
+    pub labels: Vec<str>,
+    pub is_draft: bool,
+}
+
+pub struct Issue {
+    pub repo: str,
+    pub number: u64,
+    pub title: str,
+    pub author: str,
+    pub url: str,
+    pub created_at: str,
+    pub labels: Vec<str>,
+    pub assignees: Vec<str>,
+}
+
+/// Open pull requests of all `repos`, newest first. A repository that fails is left out.
+pub fn list_pull_requests(repos: Vec<str>) -> Vec<PullRequest> needs { Programs } fails { Failed } {
+    let request = within(8)
+    need_gh(request)?
+    let out: Vec<PullRequest> = []
+    let found = std.tasks.for_n_bounded(repos.len(), AT_ONCE) { i => pull_requests_of(repos[i], request) ?? [] }
+    for some in move found { out.append_move(some) }
+    out.sort_by { a, b => b.created_at.cmp(a.created_at) }
+    out
+}
+
+/// Open issues of all `repos` that match `query`, newest first. A repository that fails is left out.
+pub fn search_issues(query: str, repos: Vec<str>) -> Vec<Issue> needs { Programs } fails { Failed } {
+    let request = within(8)
+    need_gh(request)?
+    let wanted = trim(query).to_owned()
+    let out: Vec<Issue> = []
+    let found = std.tasks.for_n_bounded(repos.len(), AT_ONCE) { i => issues_of(repos[i], wanted, request) ?? [] }
+    for some in move found { out.append_move(some) }
+    out.sort_by { a, b => b.created_at.cmp(a.created_at) }
+    out
+}
+
+pub fn list_assigned_issues() -> Vec<Issue> needs { Programs } fails { Failed } {
+    let request = within(8)
+    need_gh(request)?
+    let fields = "number,title,author,url,createdAt,labels,assignees,repository"
+    let out = issues(gh(["search", "issues", "--assignee", "@me", "--state", "open", "--limit", "100", "--json", fields], request)?, .None)?
+    out.sort_by { a, b => b.created_at.cmp(a.created_at) }
+    out
+}
+
+priv fn need_gh(request: Limit) needs { Programs } fails { Failed } {
+    if output_of("gh", ["--version"], part_of(request, 2)).is_none() {
+        fail Failed { why: "gh CLI not found — install it with `brew install gh`" }
+    }
+}
+
+priv fn gh(args: Vec<str>, request: Limit) -> std.bytes.Bytes needs { Programs } fails { Failed } {
+    let what = "gh ${std.text.join(args, " ")}"
+    let ran = ask_within("gh", args, request) catch { Failed { why } => fail Failed { why: "$what: ${after(why, "gh: ") ?? why}" } }
+    if ran.exit is .Code { code: 0 } { return ran.out }
+    fail Failed { why: "$what: ${trim(std.text.from_utf8_lossy(ran.err))}" }
+}
+
+priv fn pull_requests_of(repo: str, request: Limit) -> Vec<PullRequest> needs { Programs } fails { Failed } {
+    let fields = "number,title,author,url,createdAt,labels,isDraft"
+    let raw = gh(["pr", "list", "--repo", repo.clone(), "--state", "open", "--limit", "50", "--json", fields], request)?
+    let out: Vec<PullRequest> = []
+    for v in answers(raw)? { out.push(pull_request(repo, v) catch { Shape { why } => fail Failed { why } }) }
+    out
+}
+
+priv fn pull_request(repo: str, v: std.json.Value) -> PullRequest fails { Shape } {
+    let .Some(author) = v.get_view("author") else { fail Shape { why: "no `author`" } }
+    let draft = false
+    if v.get_view("isDraft") is .Some(d) { draft = d.as_bool() ?? fail Shape { why: "`isDraft` is not true or false" } }
+    PullRequest {
+        repo: repo.clone(), number: number_of(v)?, title: need_text(v, "title")?, author: login(author)?, url: need_text(v, "url")?,
+        created_at: maybe_text(v, "createdAt")?, labels: label_names(v)?, is_draft: draft,
+    }
+}
+
+priv fn issues_of(repo: str, query: str, request: Limit) -> Vec<Issue> needs { Programs } fails { Failed } {
+    let fields = "number,title,author,url,createdAt,labels,assignees"
+    let args: Vec<str> = ["issue", "list", "--repo", repo.clone(), "--state", "open", "--limit", "50", "--json", fields]
+    if !query.is_empty() {
+        args.push("--search")
+        args.push(query.clone())
+    }
+    issues(gh(args, request)?, .Some(repo.clone()))?
+}
+
+priv fn issues(raw: std.bytes.Bytes, repo: Option<str>) -> Vec<Issue> fails { Failed } {
+    let out: Vec<Issue> = []
+    for v in answers(raw)? { out.push(issue(repo, v) catch { Shape { why } => fail Failed { why } }) }
+    out
+}
+
+priv fn issue(repo: Option<str>, v: std.json.Value) -> Issue fails { Shape } {
+    let author = ""
+    if v.get_view("author") is .Some(a) { if !a.is_null() { author = login(a)? } }
+    let home = ""
+    if v.get_view("repository") is .Some(r) { if !r.is_null() { home = need_text(r, "nameWithOwner")? } }
+    Issue {
+        repo: if repo is .Some(r) { r.clone() } else { home }, number: number_of(v)?, title: need_text(v, "title")?, author, url: need_text(v, "url")?,
+        created_at: maybe_text(v, "createdAt")?, labels: label_names(v)?, assignees: [login(a)? for a in each(v, "assignees")?],
+    }
+}
+
+priv fn answers(raw: std.bytes.Bytes) -> Vec<std.json.Value> fails { Failed } {
+    let v = parse(raw) catch { e => fail Failed { why: "gh did not answer with JSON: ${e.format_in(raw)}" } }
+    elements(v) catch { Shape { why } => fail Failed { why } }
+}
+
+priv fn number_of(v: std.json.Value) -> u64 fails { Shape } {
+    let .Some(n) = v.get_view("number") else { fail Shape { why: "no `number`" } }
+    n.as_u64() ?? fail Shape { why: "`number` is not a whole number" }
+}
+
+priv fn login(user: std.json.Value) -> str fails { Shape } {
+    if !(user is .Object { .. }) { fail Shape { why: "a user is not an object" } }
+    maybe_text(user, "login")?
+}
+
+priv fn label_names(v: std.json.Value) -> Vec<str> fails { Shape } { [need_text(l, "name")? for l in each(v, "labels")?] }

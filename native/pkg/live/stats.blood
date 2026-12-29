@@ -1,0 +1,172 @@
+namespace live
+
+pub struct Stats {
+    pub load_1m: f64,
+    pub load_5m: f64,
+    pub load_15m: f64,
+    pub cpu_count: u64,
+    pub cpu_brand: str,
+    /// Memory and disk are in bytes.
+    pub mem_total: u64,
+    pub mem_used: u64,
+    pub mem_pressure: Option<str>,
+    pub disk_total: u64,
+    pub disk_used: u64,
+    pub disk_path: str,
+    pub battery_percent: Option<u32>,
+    pub battery_state: Option<str>,
+    pub battery_time_remaining: Option<str>,
+    pub thermal_pressure: str,
+    pub uptime_secs: u64,
+    pub host_name: str,
+    pub os_version: str,
+    pub model: str,
+}
+
+pub fn system_stats() -> Stats needs { Programs } {
+    let load = load_average()
+    let mem_total = sysctl_number("hw.memsize") ?? 0
+    let disk = disk_root()
+    let battery = battery()
+    Stats {
+        load_1m: load[0], load_5m: load[1], load_15m: load[2],
+        cpu_count: sysctl_number("hw.ncpu") ?? 0,
+        cpu_brand: sysctl("machdep.cpu.brand_string"),
+        mem_total, mem_used: std.num.min(memory_used(), mem_total), mem_pressure: memory_pressure(),
+        disk_total: disk.total, disk_used: disk.used, disk_path: disk.path,
+        battery_percent: battery.percent, battery_state: battery.state, battery_time_remaining: battery.remaining,
+        thermal_pressure: thermal_pressure(),
+        uptime_secs: uptime(),
+        host_name: said("hostname", ["-s"]),
+        os_version: os_version(),
+        model: sysctl("hw.model"),
+    }
+}
+
+priv fn os_version() -> str needs { Programs } {
+    let name = said("sw_vers", ["-productName"])
+    let version = said("sw_vers", ["-productVersion"])
+    if name.is_empty() { version } else { "$name $version" }
+}
+
+priv fn output(program: str, args: Vec<str>) -> str needs { Programs } {
+    let .Some(bytes) = output_of(program, args, within(3)) else { return "" }
+    bytes.to_str() ?? ""
+}
+
+priv fn said(program: str, args: Vec<str>) -> str needs { Programs } { trim(output(program, args)).to_owned() }
+
+priv fn sysctl(key: str) -> str needs { Programs } { said("sysctl", ["-n", key.clone()]) }
+
+priv fn sysctl_number(key: str) -> Option<u64> needs { Programs } { whole(sysctl(key)) }
+
+priv fn whole(s: str) -> Option<u64> { try std.num.parse_u64(trim(s)) }
+
+// `{ 1.85 2.12 1.98 }`
+priv fn load_average() -> Vec<f64> needs { Programs } {
+    let out: Vec<f64> = []
+    for word in words(std.text.trim_matches(sysctl("vm.loadavg"), "{}")) {
+        if (try std.num.parse_f64(word)) is .Ok(n) { out.push(n) }
+    }
+    if out.len() < 3 { [0.0, 0.0, 0.0] } else { out }
+}
+
+priv fn memory_used() -> u64 needs { Programs } {
+    let page_size = 4096u64
+    let wired = 0u64
+    let active = 0u64
+    let compressed = 0u64
+    for line in output("vm_stat", []).lines() {
+        if line.starts_with("Mach Virtual Memory Statistics") {
+            let parts = line.split("page size of")
+            if parts.len() > 1 {
+                let size = words(parts[1])
+                if !size.is_empty() { page_size = whole(size[0]) ?? page_size }
+            }
+        } else if after(line, "Pages wired down:") is .Some(n) {
+            wired = pages(n)
+        } else if after(line, "Pages active:") is .Some(n) {
+            active = pages(n)
+        } else if after(line, "Pages occupied by compressor:") is .Some(n) {
+            compressed = pages(n)
+        }
+    }
+    std.u64.saturating_mul(std.u64.saturating_add(std.u64.saturating_add(wired, active), compressed), page_size)
+}
+
+priv fn pages(s: str) -> u64 {
+    let digits = std.text.trim_matches(trim(s).to_owned(), ".").replace(",", "")
+    count(digits)
+}
+
+priv fn memory_pressure() -> Option<str> needs { Programs } {
+    let level = sysctl_number("kern.memorystatus_level")?
+    .Some(if level >= 80 && level <= 100 { "Normal" } else if level >= 50 && level < 80 { "Warning" } else { "Critical" })
+}
+
+priv struct Disk { total: u64, used: u64, path: str }
+
+// `Used` counts only the sealed system volume; the space its container has given out is total minus available.
+priv fn disk_root() -> Disk needs { Programs } {
+    let lines = output("df", ["-k", "/"]).lines()
+    if lines.len() > 1 {
+        let cols = words(lines[1])
+        if cols.len() >= 9 {
+            let total = count(cols[1])
+            let used = std.u64.saturating_sub(total, count(cols[3]))
+            return Disk { total: std.u64.saturating_mul(total, 1024), used: std.u64.saturating_mul(used, 1024), path: cols[cols.len() - 1].clone() }
+        }
+    }
+    Disk { total: 0, used: 0, path: "/" }
+}
+
+priv struct Battery { percent: Option<u32>, state: Option<str>, remaining: Option<str> }
+
+// `-InternalBattery-0 (id=0)<tab>87%; discharging; 4:23 remaining present: true`
+priv fn battery() -> Battery needs { Programs } {
+    let out = Battery { percent: .None, state: .None, remaining: .None }
+    for line in output("pmset", ["-g", "batt"]).lines() {
+        if !line.contains("InternalBattery") { continue }
+        let columns = line.split("\t")
+        if columns.len() > 1 {
+            if whole(columns[1].split("%")[0]) is .Some(n) { if n <= std.u32.MAX.to_u64() { out.percent = .Some(n.to_u32()) } }
+        }
+        let parts = line.split(";")
+        if parts.len() > 1 && !trim(parts[1]).is_empty() { out.state = .Some(trim(parts[1]).to_owned()) }
+        if parts.len() > 2 && parts[2].contains("remaining") {
+            out.remaining = .Some(trim(parts[2].split("present")[0]).to_owned())
+        }
+        break
+    }
+    out
+}
+
+priv fn thermal_pressure() -> str needs { Programs } {
+    let limit: Option<u64> = .None
+    let speed: Option<u64> = .None
+    for line in output("pmset", ["-g", "therm"]).lines() {
+        if after(trim(line), "CPU_Scheduler_Limit") is .Some(rest) {
+            limit = setting(rest)
+        } else if after(trim(line), "CPU_Speed_Limit") is .Some(rest) {
+            speed = setting(rest)
+        }
+    }
+    let l = limit ?? 100
+    let s = speed ?? 100
+    if l < 100 || s < 100 { "Throttled (limit $l%, speed $s%)" } else { "Nominal" }
+}
+
+priv fn setting(s: str) -> Option<u64> {
+    let parts = s.split("=")
+    if parts.len() < 2 { return .None }
+    let n = whole(parts[1])?
+    if n > std.u32.MAX.to_u64() { .None } else { .Some(n) }
+}
+
+// `{ sec = 1745849221, usec = 393301 } Wed Apr 28 …`
+priv fn uptime() -> u64 needs { Programs } {
+    let parts = sysctl("kern.boottime").split("sec = ")
+    if parts.len() < 2 { return 0 }
+    let .Some(boot) = whole(parts[1].split(",")[0]) else { return 0 }
+    std.u64.saturating_sub((std.sys.Clock.wall().ns / 1_000_000_000).to_u64(), boot)
+}

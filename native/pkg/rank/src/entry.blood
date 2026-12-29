@@ -1,0 +1,163 @@
+namespace rank
+
+@derive(Copy, Eq, std.Json) @std.Json(rename_all: "snake_case")
+pub enum Kind { Command, Snippet, Quicklink, App, Agent, Vite, Docker, File, Clipboard, Skill, GithubPr, GithubIssue }
+
+@derive(std.Json) @std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Entry {
+    Command { id: str, name: str, subtitle: str, @std.Json(default: true) keyword: str }
+    Snippet { id: str, name: str, @std.Json(default: true) keyword: str, text: str }
+    Quicklink { id: str, name: str, @std.Json(default: true) keyword: str, url: str }
+    App { name: str, path: str }
+    Agent { pid: u64, cwd: str, project: str }
+    Vite { pid: u64, port: u64, url: str, cwd: str, project: str }
+    Docker { id: str, name: str, image: str, mode: str }
+    File { path: str, name: str }
+    Clipboard { id: str, text: str }
+    Skill { id: str, name: str, description: str, path: str }
+    GithubPr { repo: str, number: u64, title: str, url: str }
+    GithubIssue { repo: str, number: u64, title: str, url: str }
+}
+
+pub fn Entry.kind(e: Entry) -> Kind {
+    match e {
+        .Command { .. } => .Command,
+        .Snippet { .. } => .Snippet,
+        .Quicklink { .. } => .Quicklink,
+        .App { .. } => .App,
+        .Agent { .. } => .Agent,
+        .Vite { .. } => .Vite,
+        .Docker { .. } => .Docker,
+        .File { .. } => .File,
+        .Clipboard { .. } => .Clipboard,
+        .Skill { .. } => .Skill,
+        .GithubPr { .. } => .GithubPr,
+        .GithubIssue { .. } => .GithubIssue,
+    }
+}
+
+pub fn Entry.name(e: Entry) -> view str {
+    match e {
+        .Command { name, .. } => name,
+        .Snippet { name, .. } => name,
+        .Quicklink { name, .. } => name,
+        .App { name, .. } => name,
+        .Agent { project, .. } => project,
+        .Vite { project, .. } => project,
+        .Docker { name, .. } => name,
+        .File { name, .. } => name,
+        .Clipboard { text, .. } => text,
+        .Skill { name, .. } => name,
+        .GithubPr { title, .. } => title,
+        .GithubIssue { title, .. } => title,
+    }
+}
+
+pub fn Entry.key(e: Entry) -> str {
+    match e {
+        .Command { id, .. } => "cmd:$id",
+        .Snippet { id, .. } => "snippet:$id",
+        .Quicklink { id, .. } => "quicklink:$id",
+        .App { path, .. } => "app:$path",
+        .Agent { pid, .. } => "agent:$pid",
+        .Vite { pid, port, .. } => "vite:$pid:$port",
+        .Docker { id, mode, .. } => "docker:$id:$mode",
+        .File { path, .. } => "file:$path",
+        .Clipboard { id, .. } => "clip:$id",
+        .Skill { path, .. } => "skill:$path",
+        .GithubPr { repo, number, .. } => "ghpr:$repo:$number",
+        .GithubIssue { repo, number, .. } => "ghi:$repo:$number",
+    }
+}
+
+/// The key execute events are logged under, which `Model` scores are looked up by.
+pub fn Entry.usage_key(e: Entry) -> str {
+    let units: Vec<u16> = []
+    std.utf16.utf8_to_utf16_into(e.name()[0..e.name().floor_char_boundary(std.num.min(e.name().len(), 256))], mut units)
+    let kind = std.json.encode(e.kind())
+    let name = if units.len() > 80 {
+        "${std.utf16.utf16_to_utf8_lossy(units.view_of()[0..77])}…"
+    } else {
+        e.name().to_owned()
+    }
+    "${kind.trim_matches("\"")}:$name"
+}
+
+fn Entry.keyword(e: Entry) -> view str {
+    match e {
+        .Command { keyword, .. } => keyword,
+        .Snippet { keyword, .. } => keyword,
+        .Quicklink { keyword, .. } => keyword,
+        _ => "",
+    }
+}
+
+fn Entry.priority(e: Entry) -> u8 {
+    match e.kind() {
+        .Command => 0,
+        .App => 1,
+        .Quicklink => 2,
+        .Snippet => 3,
+        .Agent | .GithubPr => 4,
+        .Vite | .GithubIssue => 5,
+        .Docker => 6,
+        .File => 7,
+        .Skill => 8,
+        .Clipboard => 10,
+    }
+}
+
+fn Entry.bucket(e: Entry) -> u8 {
+    match e {
+        .App { .. } => 1,
+        .Command { id, .. } => if id.starts_with("settings:") { 1 } else { 3 },
+        .File { .. } => 2,
+        _ => 3,
+    }
+}
+
+// Scores multiply in floating point, so each entry keeps the order of the original key list.
+fn Entry.push_fields(e: Entry, mut fields: Vec<Field>, mut table: Vec<u16>, mut units: Vec<u16>) {
+    match e {
+        .Command { name, subtitle, keyword, .. } => {
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.8, subtitle)
+        }
+        .Snippet { name, keyword, text, .. } => {
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.3, text)
+        }
+        .Quicklink { name, keyword, url, .. } => {
+            push_field(mut fields, mut table, mut units, 3.0, keyword)
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.4, url)
+        }
+        .App { name, path } | .File { path, name } => {
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.2, path)
+        }
+        .Agent { cwd, project, .. } => {
+            push_field(mut fields, mut table, mut units, 2.0, project)
+            push_field(mut fields, mut table, mut units, 0.2, cwd)
+        }
+        .Vite { url, cwd, project, .. } => {
+            push_field(mut fields, mut table, mut units, 2.0, project)
+            push_field(mut fields, mut table, mut units, 0.4, url)
+            push_field(mut fields, mut table, mut units, 0.2, cwd)
+        }
+        .Docker { name, image, mode, .. } => {
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 1.0, image)
+            push_field(mut fields, mut table, mut units, 1.5, mode)
+        }
+        .Clipboard { text, .. } => push_field(mut fields, mut table, mut units, 0.3, text),
+        .Skill { name, description, path, .. } => {
+            push_field(mut fields, mut table, mut units, 2.0, name)
+            push_field(mut fields, mut table, mut units, 0.5, description)
+            push_field(mut fields, mut table, mut units, 0.2, path)
+        }
+        .GithubPr { url, .. } | .GithubIssue { url, .. } => push_field(mut fields, mut table, mut units, 0.4, url),
+    }
+}
