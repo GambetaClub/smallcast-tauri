@@ -23,7 +23,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-15%2B-3b3b3b?style=flat" alt="macOS 15 or later">
   <img src="https://img.shields.io/badge/written%20in-Blood-3b3b3b?style=flat" alt="Written in Blood">
-  <img src="https://img.shields.io/badge/app%20size-6.3%20MB-3b3b3b?style=flat" alt="App size 6.3 MB">
+  <img src="https://img.shields.io/badge/app%20size-6.6%20MB-3b3b3b?style=flat" alt="App size 6.6 MB">
 </p>
 
 <p align="center">
@@ -104,7 +104,7 @@ If you used the Tauri version, the first start copies your snippets, links and s
 
 | | This app | The Tauri version it replaces |
 |---|---|---|
-| App on disk | 6.3 MB | 16 MB |
+| App on disk | 6.6 MB | 16.4 MB |
 | Memory while hidden | about 50 MB, 1 process | about 423 MB, 4 processes |
 
 <sub>Memory measured on 28 December 2026 and size on 29 December, on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Memory is the footprint macOS reports, added up over all processes of the app.</sub>
