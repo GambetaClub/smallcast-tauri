@@ -5,25 +5,45 @@ priv struct Change { path: str, added: bool, removed: bool }
 // Call with the store's lock held and nothing left to commit.
 priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
     needs { live.Programs, std.sys.Fs } fails { live.Failed, std.sys.IoError } {
-    let .Some(theirs) = commit_at(root, tracking(c))? else { return }
-    let ours = said(git(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
-    let shared = line_of(root, ["merge-base", theirs.clone(), ours.clone()])?
+    // A run cut short can have left it.
+    clear_merge(root)?
+    let .Some(theirs) = commit_at(root, tracking(c))? else {
+        tidy(root, .None)?
+        return
+    }
+    let shared = line_of(root, ["merge-base", theirs.clone(), "HEAD"])?
     // The newest commit of ours the remote is known to have had. If it no longer has it, someone forced a push over it.
-    let had = line_of(root, ["merge-base", "--fork-point", tracking(c), ours.clone()])?
-    let from = theirs.clone()
+    let had = line_of(root, ["merge-base", "--fork-point", tracking(c), "HEAD"])?
+    let base = shared.clone()
     if had is .Some(known) && !(shared is .Some(s) && s == known) {
         if !overwritten_too {
             fail live.Failed {
                 why: "Another machine replaced the backup. Click Pull to take its version and lose what only this machine had backed up, or Force Push to put yours back.",
             }
         }
-        from = known.clone()
+        base = had.clone()
     }
-    clear_merge(root)?
+    if base is .Some(b) && b == theirs {
+        tidy(root, base)?
+        return
+    }
+    if keep_theirs(root, theirs)? { commit(root, c, .None)? }
+    let ours = said(git(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
     errdefer { clear_merge(root) ?? () }
-    done(git(root, ["worktree", "add", "--quiet", "--detach", merge_dir(root), ours.clone()])?, "git worktree")?
+    done(git(root, ["worktree", "add", "--quiet", "--no-checkout", "--detach", merge_dir(root), ours.clone()])?, "git worktree")?
+    let onto = cleaned(root, theirs, is_replaced)?
+    // What both sides leave out must also be missing from what they are compared with, or git sees a conflict.
+    let from = if base is .Some(b) { cleaned(root, b, is_private)? } else { onto.clone() }
+    let tip = ours.clone()
+    if from != (base ?? onto.clone()) || is_private_since(root, base)? {
+        tip = squashed(root, if base.is_some() { .Some(from.clone()) } else { .None })?
+    } else if base == shared {
+        // Then git also leaves out a change that both sides made.
+        from = onto.clone()
+    }
+    done(git_in_merge(root, ["reset", "--hard", "--quiet", tip])?, "git reset")?
     // No file here is ever renamed, but git takes a new one for a deleted one with the same text. Its default strategy cannot be told not to.
-    let ran = git_in_merge(root, ["rebase", "--strategy=recursive", "-Xno-renames", "--onto", theirs, from])?
+    let ran = git_in_merge(root, ["rebase", "--strategy=recursive", "-Xno-renames", "--onto", onto, from])?
     if !succeeded(ran) {
         fail live.Failed {
             why: "Pull/rebase failed — resolve manually with `git` in ${git_dir(root)}, or click Force Push to overwrite remote: ${complaint(ran)}",

@@ -48,6 +48,7 @@ pub fn init(root: str, c: store.BackupConfig) needs { live.Programs, std.sys.Fs 
         let held = store.lock(root)?
         defer std.sys.Fs.close_quiet(move held)
         commit(root, c, .Some("smallcast: initial backup"))?
+        tidy(root, .None)?
     }
     done(git(root, ["push", "--set-upstream", "origin", "HEAD:$branch"])?, "git push")?
 }
@@ -78,6 +79,11 @@ pub fn force_push(root: str, c: store.BackupConfig) needs { live.Programs, std.s
     }
     // After a setup that stopped at a full remote nothing is known about it yet.
     if commit_at(root, tracking(c))?.is_none() { fetch(root, c)? }
+    {
+        let held = store.lock(root)?
+        defer std.sys.Fs.close_quiet(move held)
+        tidy(root, line_of(root, ["merge-base", tracking(c), "HEAD"])?)?
+    }
     let known = commit_at(root, tracking(c))? ?? ""
     done(git(root, ["push", "--force-with-lease=$branch:$known", "origin", "HEAD:$branch"])?, "git push --force-with-lease")?
 }
@@ -134,16 +140,19 @@ priv fn create(root: str, branch: str) needs { live.Programs, std.sys.Fs } fails
 }
 
 priv fn write_gitignore(root: str, c: store.BackupConfig) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let text = "# Managed by smallcast — do not edit.\n.backup-git/\napps_cache.json\nicons/\n*.tmp\n"
+    let text = "# Managed by smallcast — do not edit.\n.backup-git/\n${ignored()}apps_cache.json\nicons/\n*.tmp\n"
     if !c.include_analytics { text.push("$ANALYTICS\n") }
     let path = std.path.join(root, ".gitignore")
     if ((try std.sys.Fs.read(path)) is .Ok(old)) && old == std.bytes.of_str(text) { return }
     store.replace(path, std.bytes.of_str(text))?
 }
 
-// Git goes on committing changes to a file that was committed before it was ignored, so the log is left out by name.
+// Git goes on looking at a file that was committed before it was ignored, so what stays here is left out by name.
 priv fn backed_up(c: store.BackupConfig) -> Vec<str> {
-    if c.include_analytics { ["--", "."] } else { ["--", ".", ":(exclude)$ANALYTICS"] }
+    let args: Vec<str> = ["--", "."]
+    for p in PRIVATE { args.push(":(exclude)$p") }
+    if !c.include_analytics { args.push(":(exclude)$ANALYTICS") }
+    args
 }
 
 // Call with the store's lock held. What a commit would take, a line for each file.
@@ -162,8 +171,10 @@ priv fn commit(root: str, c: store.BackupConfig, first: Option<str>)
         }
     }
     drop_stale_locks(root)?
+    separate(root)?
     write_gitignore(root, c)?
     done(git(root, ["add", "--all", "."])?, "git add")?
+    done(git(root, untracking())?, "git rm")?
     if !c.include_analytics { done(git(root, ["reset", "--quiet", "--", ANALYTICS])?, "git reset")? }
     if first.is_none() && succeeded(git(root, ["diff", "--cached", "--quiet", "--no-ext-diff"])?) { return }
     let now = std.time.format_rfc3339(std.sys.Clock.wall())

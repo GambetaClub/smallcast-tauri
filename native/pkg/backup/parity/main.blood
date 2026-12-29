@@ -6,6 +6,7 @@ pub fn main() needs { std.sys.Host, std.sys.ProcSys } fails { std.sys.IoError, s
         run(op) catch {
             live.Failed { why } => failed(why),
             store.Corrupt { path, why } => failed("$path: $why"),
+            store.Missing { id } => failed("no snippet $id"),
             std.os.Errno { code } => failed("errno $code"),
             std.sys.IoError { path, kind } => failed(std.text.show(std.sys.IoError { path, kind })),
             _ => ?,
@@ -16,11 +17,21 @@ pub fn main() needs { std.sys.Host, std.sys.ProcSys } fails { std.sys.IoError, s
 
 priv fn run(op: std.json.Value) -> std.json.Value
     needs { live.Programs, std.sys.Fs, std.sys.Random }
-    fails { live.Failed, std.sys.IoError, std.os.Errno, store.Corrupt, std.NotFound } {
+    fails { live.Failed, std.sys.IoError, std.os.Errno, store.Corrupt, store.Missing, std.NotFound } {
     let root = text(op, "root")?
     let name = text(op, "op")?
     if name == "churn" {
         churn(root, op.get("count")?.as_u64() ?? 0)?
+        return .Null
+    }
+    if name == "list" { return .Str { value: store.snippets_text(store.open(root, root)?.snippets()?).to_str() ?? "" } }
+    if name == "change" {
+        let change = store.SnippetChange { text: maybe_text(op, "text"), sensitive: if op.get_view("sensitive") is .Some(v) { v.as_bool() } else { .None } }
+        store.open(root, root)?.update_snippet(text(op, "id")?, change)?
+        return .Null
+    }
+    if name == "delete" {
+        store.open(root, root)?.delete_snippet(text(op, "id")?)?
         return .Null
     }
     let c = config(op.get("config")?)?
@@ -47,7 +58,8 @@ priv fn churn(root: str, count: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.
     for n in 0..count {
         s.create_snippet(store.NewSnippet { name: "mine $n", text: "text $n" })?
         s.update_config { mut c => c.github_repos.push("mine/$n") }?
-        clipboard.record("mine $n")?
+        s.create_snippet(store.NewSnippet { name: "pr1vate $n", text: "pr1vate $n", sensitive: true })?
+        clipboard.record("pr1vate $n")?
         store.append_events(root, [store.Event { ts: n, session_id: "s", kind: "open", data: .Null }])?
     }
 }
@@ -86,4 +98,9 @@ priv fn text(v: std.json.Value, key: str) -> str fails { std.NotFound } { v.get(
 priv fn flag(v: std.json.Value, key: str) -> bool {
     let .Some(b) = v.get_view(key) else { return false }
     b.as_bool() ?? false
+}
+
+priv fn maybe_text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
 }

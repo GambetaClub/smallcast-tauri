@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import random
@@ -25,7 +26,17 @@ if MAC:
     os.environ["PATH"] = f"{Path(real).parent}:{os.environ['PATH']}"
 GIT = shutil.which("git")
 JOBS = 8
+MARK = "pr1vate"
+# What the Rust version backs up and this one must not. Its data folder in a comparison has none of it, and otherwise the two must agree.
+PRIVATE = re.compile(r"clipboard\.json|recommender_state\.json|migration/.*|workspaces/[^/]+/snippets\.private\.json|.*\.damaged-[^/]*|.*\.corrupt")
+IGNORED = b"/clipboard.json\n/recommender_state.json\n/migration\n/workspaces/*/snippets.private.json\n*.damaged-*\n*.corrupt\n"
+THEIR_IGNORES = ["# Managed by smallcast \u2014 do not edit.\n.backup-git/\napps_cache.json\nicons/\n*.tmp\n".encode() + end for end in (b"", b"analytics.jsonl\n")]
+OUR_IGNORES = [text.replace(b"apps_cache", IGNORED + b"apps_cache") for text in THEIR_IGNORES]
 ME = "[user]\nname = smallcast\nemail = smallcast@local\n"
+
+
+def blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 class Mismatch(Exception):
@@ -91,17 +102,23 @@ def guarded(name, base, work):
     return f"{why or name}\n  left running: {[line[:200] for line in left]}"
 
 
-def git(*args, env=None, strict=True):
+def git(*args, **how):
+    return git_bytes(*args, **how).decode()
+
+
+def git_bytes(*args, env=None, strict=True):
     env = env or {"HOME": str(WORK), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
     child = subprocess.Popen([GIT, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     out, err = end(child, f"git {args}")
     check(child.returncode == 0 or not strict, f"git {args}: {err.decode()}")
-    return out.decode()
+    return out
 
 
 class Machine:
     def __init__(self, world, name, settings=ME):
         self.world = world
+        self.program = world.program
+        self.saving = False
         self.name = name
         self.home = world.base / name
         self.root = self.home / "smallcast"
@@ -127,16 +144,23 @@ class Machine:
             "GIT_ALLOW_PROTOCOL": "file",
         } | more
 
-    def start(self, op, count=0, env={}, **config):
-        script = json.dumps({"op": op, "root": str(self.root), "count": count, "config": self.config | config})
+    def start(self, op, count=0, env={}, ask={}, **config):
+        script = json.dumps({"op": op, "root": str(self.root), "count": count, "config": self.config | config} | ask)
+        self.before = self.program == BLOOD and self.own()
         return subprocess.Popen(
-            [self.world.program, script], env=self.env(**env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [self.program, script], env=self.env(**env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, start_new_session=True,
         )
 
     def finish(self, child, op, seconds=100):
-        out, err = end(child, f"{Path(self.world.program).name} {self.name} {op}", seconds)
-        check(child.returncode == 0, f"{Path(self.world.program).name} {self.name} {op} exited {child.returncode}: {err}")
+        out, err = end(child, f"{Path(self.program).name} {self.name} {op}", seconds)
+        check(child.returncode == 0, f"{Path(self.program).name} {self.name} {op} exited {child.returncode}: {err}")
+        if self.program == BLOOD:
+            check(MARK not in out or op == "list", f"{op} says something private: {out}")
+            self.kept(op)
+            self.world.leaks(f"{self.name} {op}")
+        else:
+            self.world.seen()
         return json.loads(out)
 
     def run(self, op, **how):
@@ -144,12 +168,12 @@ class Machine:
 
     def ok(self, op, **how):
         result = self.run(op, **how)
-        check(not failed(result), f"{Path(self.world.program).name} {self.name} {op}: {result}")
+        check(not failed(result), f"{Path(self.program).name} {self.name} {op}: {result}")
         return result
 
     def fails(self, op, why="", **how):
         result = self.run(op, **how)
-        check(failed(result) and why in result["error"], f"{Path(self.world.program).name} {self.name} {op}: {result}, not {why!r}")
+        check(failed(result) and why in result["error"], f"{Path(self.program).name} {self.name} {op}: {result}, not {why!r}")
         return result["error"]
 
     def git(self, *args, **how):
@@ -172,12 +196,41 @@ class Machine:
     def load(self, name):
         return json.loads(self.read(name))
 
-    def files(self, pattern="*"):
+    def everything(self, pattern="*"):
         found = (p for p in self.root.rglob(pattern) if p.is_file())
         return {str(p.relative_to(self.root)): p.read_bytes() for p in sorted(found) if ".backup-git" not in p.parts and p.name != ".git"}
 
+    def files(self):
+        return {name: data for name, data in self.everything().items() if not PRIVATE.fullmatch(name)}
+
+    def secrets(self):
+        if self.program == BLOOD:
+            self.write("clipboard.json", items(f"{MARK} clip {self.name}"))
+            self.write("recommender_state.json", {"items": {f"snippet:{MARK}": 1}})
+            self.write("config.json.damaged-1", MARK)
+            self.write(HIDDEN, hidden(f"{MARK} {self.name}"))
+
+    def own(self):
+        """The text of every live snippet that is sensitive here, and the files that no backup may touch."""
+        texts = {}
+        for name, data in self.everything("snippets*.json").items():
+            try:
+                texts |= {x["text"]: bool(x.get("sensitive")) for x in json.loads(data) if not x["deleted"]}
+            except (ValueError, TypeError):
+                pass
+        files = {n: d for n, d in self.everything().items() if PRIVATE.fullmatch(n) and "snippets" not in n}
+        return texts, files
+
+    def kept(self, op):
+        if self.saving or op == "churn":
+            return
+        (texts, files), (now, now_files) = self.before, self.own()
+        lost = {t for t, sensitive in texts.items() if sensitive} - now.keys()
+        check(not lost or op in ("change", "delete"), f"{self.name} {op} lost sensitive snippets: {lost}")
+        check(files == now_files, f"{self.name} {op} changed private files: {files.keys() ^ now_files.keys() or 'their text'}")
+
     def sound(self):
-        for name, data in self.files("*.json").items():
+        for name, data in self.everything("*.json").items():
             try:
                 json.loads(data)
             except ValueError as e:
@@ -192,6 +245,8 @@ class World:
     def __init__(self, base, program):
         self.base = base
         self.program = program
+        self.marks = [MARK]
+        self.public = set()
         base.mkdir(parents=True)
         self.remote = base / "remote.git"
         git("init", "--quiet", "--bare", "--initial-branch=main", self.remote)
@@ -200,7 +255,32 @@ class World:
         m = Machine(self, name, settings)
         if joined:
             m.join()
+            m.secrets()
         return m
+
+    def objects(self):
+        # Every object the remote holds, whether or not a commit leads to it.
+        data = git_bytes("--git-dir", self.remote, "cat-file", "--batch-all-objects", "--unordered", "--batch")
+        at, found = 0, {}
+        while at < len(data):
+            end = data.index(b"\n", at)
+            sha, _, size = data[at:end].decode().split(" ")
+            found[sha] = data[end + 1 : end + 1 + int(size)]
+            at = end + 2 + int(size)
+        return found
+
+    def seen(self):
+        # Pushed by the Rust version, or before it was private.
+        if self.remote.exists():
+            self.public |= self.objects().keys()
+
+    def leaks(self, what):
+        if not self.remote.exists():
+            return
+        for sha, data in self.objects().items():
+            if sha not in self.public:
+                found = [mark for mark in self.marks if mark.encode() in data]
+                check(not found, f"{what} pushed {found} in {sha}: {data[:2000]}")
 
     def first(self, settings=ME):
         m = self.machine("a", settings)
@@ -235,7 +315,9 @@ class World:
         git("update-ref", "refs/heads/main", commit, env=env)
 
     def history(self):
-        log = git("--git-dir", self.remote, "log", "--all", "--topo-order", "--format=%an %ae %cn %ce %T %D %s")
+        log = git("--git-dir", self.remote, "log", "--all", "--topo-order", "--raw", "--root", "--no-abbrev", "--no-renames", "--format=%an %ae %cn %ce %D %s")
+        for ours, theirs in zip(OUR_IGNORES, THEIR_IGNORES):
+            log = log.replace(blob_id(ours), blob_id(theirs))
         return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d", "TIME", log)
 
 
@@ -250,13 +332,28 @@ def items(*names):
 
 
 SNIPPETS = "workspaces/p/snippets.json"
+HIDDEN = "workspaces/p/snippets.private.json"
+LINKS = "workspaces/p/quicklinks.json"
+
+
+def hidden(*names, after="one"):
+    return [x | {"sensitive": True, "placed_after": after} for x in items(*names)]
 
 
 def store_files(m):
     workspace = {"id": "p", "name": "P", "color": "c"}
     m.write("config.json", {"active_workspace": "p", "workspaces": [workspace], "a": 1, "b": 2, "c": 3, "d": 4, "screenshot_dirs": [], "github_repos": []})
     m.write(SNIPPETS, items("one", "two", "three"))
-    m.write("clipboard.json", [])
+    m.write(LINKS, [])
+    m.secrets()
+
+
+def as_theirs(files):
+    text = files.get(".gitignore")
+    if text is None:
+        return files
+    check(text in OUR_IGNORES, f"ignores {text}")
+    return files | {".gitignore": THEIR_IGNORES[OUR_IGNORES.index(text)]}
 
 
 def compare(what, theirs, ours):
@@ -266,12 +363,12 @@ def compare(what, theirs, ours):
     if isinstance(x, dict) and "remote" in x and isinstance(y, dict) and "remote" in y:
         x, y = (r | {"remote": r["remote"] and Path(r["remote"]).name} for r in (x, y))
     check(x == y, f"{what}\n  want {theirs[1]}\n  got  {ours[1]}")
-    check(a.files() == b.files(), f"{what}: files\n  want {a.files()}\n  got  {b.files()}\n  after {theirs[1]} and {ours[1]}")
+    check(a.files() == as_theirs(b.files()), f"{what}: files\n  want {a.files()}\n  got  {b.files()}\n  after {theirs[1]} and {ours[1]}")
     check(a.world.history() == b.world.history(), f"{what}: remote history\n  want {a.world.history()}\n  got  {b.world.history()}")
 
 
 TEXTS = ["plain", "déjà vu", "日本 😀", 'say "hi"', "two\nlines", "back\\slash", "<<<<<<< HEAD", ""]
-EDITS = ["snippet", "snippet", "change", "change", "config", "clip", "theme", "drop_theme", "analytics", "recommender", "ignored", "crlf"]
+EDITS = ["snippet", "snippet", "change", "change", "config", "clip", "theme", "drop_theme", "analytics", "recommender", "ignored", "crlf", "secret", "damaged"]
 
 
 def edit(r, m):
@@ -286,8 +383,10 @@ def edit(r, m):
         m.write(path, old)
     elif kind == "config":
         m.write("config.json", m.load("config.json") | {r.choice("abcd"): number})
-    elif kind == "clip":
-        m.write("clipboard.json", (items(f"c{number}") + m.load("clipboard.json"))[:6])
+    elif kind in ("clip", "secret", "recommender", "damaged"):
+        # Both agree only on what is not private.
+        if m.program == BLOOD:
+            edit_private(m, kind, number)
     elif kind == "theme":
         m.write(f"themes/{r.choice(['', 'é '])}{number % 5}.json", {"name": text, "n": number})
     elif kind == "drop_theme" and (m.root / "themes").exists():
@@ -296,13 +395,22 @@ def edit(r, m):
             (m.root / "themes").rmdir()
     elif kind == "analytics":
         m.write("analytics.jsonl", (m.read("analytics.jsonl") if (m.root / "analytics.jsonl").exists() else "") + f'{{"ts":{number}}}\n')
-    elif kind == "recommender":
-        m.write("recommender_state.json", {"n": number})
     elif kind == "ignored":
         m.write(f"icons/{number}.png", "x")
         m.write("half.json.tmp", "{")
     elif kind == "crlf":
         m.write("notes.txt", f"{number}\r\ntwo\n")
+
+
+def edit_private(m, kind, number):
+    if kind == "clip":
+        m.write("clipboard.json", (items(f"{MARK} c{number}") + m.load("clipboard.json"))[:6])
+    elif kind == "secret":
+        m.write(HIDDEN, m.load(HIDDEN) + hidden(f"{MARK} s{number}", after=str(number)))
+    elif kind == "recommender":
+        m.write("recommender_state.json", {MARK: number})
+    else:
+        m.write(f"{SNIPPETS}.damaged-{number}", MARK)
 
 
 class Pair:
@@ -440,6 +548,19 @@ def overwritten_remote(base):
     check((b.root / "themes/mine.json").exists(), "the machines did not meet again")
 
 
+def put_back_to_an_older_one(base):
+    ours = worlds(base)[1]
+    a = ours.first()
+    a.ok("init")
+    first = git("--git-dir", ours.remote, "rev-parse", "main").strip()
+    a.write("themes/x.json", {})
+    a.ok("sync")
+    git("--git-dir", ours.remote, "update-ref", "refs/heads/main", first)
+    a.fails("sync", "Another machine replaced the backup.")
+    a.ok("pull")
+    check(not (a.root / "themes/x.json").exists(), "did not take the older one")
+
+
 def overwritten_then_put_back(base):
     ours = worlds(base)[1]
     a, b = replace_backup(ours)
@@ -454,19 +575,19 @@ def force_push_with_changes(base):
     for w in worlds(base):
         a = w.first()
         a.ok("init")
-        a.write("clipboard.json", items("new"))
+        a.write(LINKS, items("new"))
         a.ok("force")
-        check((w.show("clipboard.json") == a.read("clipboard.json")) == (w.program == BLOOD), f"{w.program}: {w.show('clipboard.json')}")
+        check((w.show(LINKS) == a.read(LINKS)) == (w.program == BLOOD), f"{w.program}: {w.show(LINKS)}")
 
 
 def force_push_is_leased(base):
     for w in worlds(base):
         a, b = w.two()
-        b.write("clipboard.json", items("b"))
+        b.write(LINKS, items("b"))
         b.ok("sync")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         a.fails("force", "stale info")
-        check("text of b" in w.show("clipboard.json"), "an unseen push was overwritten")
+        check("text of b" in w.show(LINKS), "an unseen push was overwritten")
 
 
 def pull_with_changes(base):
@@ -474,13 +595,13 @@ def pull_with_changes(base):
         a, b = w.two()
         b.write("themes/x.json", {})
         b.ok("sync")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         if w.program == RUST:
             a.fails("pull", "You have unstaged changes")
         else:
             a.ok("pull")
-            check((a.root / "themes/x.json").exists() and a.load("clipboard.json") == items("a"), "pull lost something")
-            check(w.show("clipboard.json") == "[]", "pull pushed")
+            check((a.root / "themes/x.json").exists() and a.load(LINKS) == items("a"), "pull lost something")
+            check(w.show(LINKS) == "[]", "pull pushed")
 
 
 def analytics_turned_off(base):
@@ -502,7 +623,7 @@ def private_log_kept(base):
         b.ok("sync")
         a.write("analytics.jsonl", "from a\n")
         a.ok("sync", include_analytics=True)
-        b.write("clipboard.json", items("b"))
+        b.write(LINKS, items("b"))
         b.ok("sync")
         check(b.read("analytics.jsonl") == ("from a\n" if w.program == RUST else "only on b\n"), f"{w.program}: {b.read('analytics.jsonl')}")
         check(w.show("analytics.jsonl") == "from a\n", "b's log was pushed")
@@ -521,27 +642,27 @@ def branch_changed(base):
     for w in worlds(base):
         a = w.first()
         a.ok("init")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         if w.program == RUST:
             a.fails("sync", "couldn't find remote ref other", branch="other")
             a.fails("force", "src refspec other does not match any", branch="other")
         else:
             a.ok("sync", branch="other")
-            check(w.show("clipboard.json", "other") == a.read("clipboard.json") and w.show("clipboard.json") == "[]", "wrong branch")
+            check(w.show(LINKS, "other") == a.read(LINKS) and w.show(LINKS) == "[]", "wrong branch")
             check(a.ok("status", branch="other")["ahead"] == 0, "not up to date")
 
 
 def branch_names(base):
     for w in worlds(base):
         a, b = w.two()
-        b.write("clipboard.json", items("b"))
+        b.write(LINKS, items("b"))
         b.ok("sync")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         a.fails("sync")
         for bad in ["a b", "main:x", "", "*", "x..y"]:
             for op in "sync", "pull", "force", "init":
                 a.run(op, branch=bad) if w.program == RUST else a.fails(op, "Not a branch name", branch=bad)
-        check("text of b" in w.show("clipboard.json"), "the remote was overwritten")
+        check("text of b" in w.show(LINKS), "the remote was overwritten")
 
 
 def branch_vanished(base):
@@ -549,12 +670,12 @@ def branch_vanished(base):
         a = w.first()
         a.ok("init")
         git("--git-dir", w.remote, "update-ref", "-d", "refs/heads/main")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         if w.program == RUST:
             a.fails("sync", "couldn't find remote ref main")
         else:
             a.ok("sync")
-            check(w.show("clipboard.json") == a.read("clipboard.json"), "not backed up")
+            check(w.show(LINKS) == a.read(LINKS), "not backed up")
 
 
 def remote_vanished(base):
@@ -562,14 +683,14 @@ def remote_vanished(base):
         a = w.first()
         a.ok("init")
         w.remote.rename(base / f"{Path(w.program).name}-gone")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         before = a.files()
         for op in "sync", "pull", "force", "init":
             a.fails(op, "does not appear to be a git repository")
             check(a.files() == before, f"{op} changed files")
         (base / f"{Path(w.program).name}-gone").rename(w.remote)
         a.ok("sync")
-        check(w.show("clipboard.json") == a.read("clipboard.json"), "not backed up")
+        check(w.show(LINKS) == a.read(LINKS), "not backed up")
 
 
 def remote_runs_program(base):
@@ -655,7 +776,7 @@ def ignored_file_in_the_way(base):
         (b.home / "ignore").write_text("themes/\n")
         b.settings(f"{ME}[core]\nexcludesFile = {b.home}/ignore\n")
         b.write("themes/x.json", {"b": 1})
-        b.write("clipboard.json", items("b"))
+        b.write(LINKS, items("b"))
         a.write("themes/x.json", {"a": 1})
         a.write("themes/y.json", {"a": 1})
         a.ok("sync")
@@ -696,17 +817,17 @@ def lookalike_files(base):
 
 def unfinished_rebase(base):
     a, b = worlds(base)[1].two()
-    b.write("clipboard.json", items("b"))
+    b.write(LINKS, items("b"))
     b.ok("sync")
-    a.write("clipboard.json", items("a"))
+    a.write(LINKS, items("a"))
     a.git("add", ".")
     a.git("commit", "-qm", "a")
     a.git("pull", "-q", "--rebase", "origin", "main", strict=False)
-    before = a.read("clipboard.json")
+    before = a.read(LINKS)
     check("<<<<<<<" in before, "no conflict")
     for op in "sync", "pull", "force", "init":
         a.fails(op, "unfinished" if op != "init" else "Remote already")
-    check(a.read("clipboard.json") == before, "changed")
+    check(a.read(LINKS) == before, "changed")
 
 
 SHIM = """#!/bin/sh
@@ -876,7 +997,7 @@ def leftover_locks(base):
     for w in worlds(base):
         a = w.first()
         a.ok("init")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         locks = [a.repo / name for name in ["index.lock", "HEAD.lock", "refs/heads/main.lock", "refs/remotes/origin/main.lock"]]
         for lock in locks:
             lock.write_text("")
@@ -893,7 +1014,7 @@ def clock_was_wrong(base):
     for w in worlds(base):
         a = w.first()
         a.ok("init")
-        a.write("clipboard.json", items("a"))
+        a.write(LINKS, items("a"))
         check(a.ok("due", last_synced_ms=int(time.time() * 1000) + 10**9) == (w.program == BLOOD), f"{w.program}")
 
 
@@ -914,6 +1035,7 @@ def wait_until(ready, what, pause=0.01):
 def saves_during_slow_network(base):
     a, _ = World(base / "w", BLOOD).two()
     slow_remote(a, 3)
+    a.saving = True
     child = a.start("sync")
     wait_until((a.world.base / "slow-started").exists, "fetch started")
     started = time.monotonic()
@@ -928,7 +1050,7 @@ def saves_during_slow_network(base):
 def hanging_network(base):
     a, _ = World(base / "w", BLOOD).two()
     slow_remote(a, 70)
-    a.write("clipboard.json", items("a"))
+    a.write(LINKS, items("a"))
     started = time.monotonic()
     a.fails("sync", "timed out after 30s")
     took = time.monotonic() - started
@@ -950,6 +1072,7 @@ def saves_during_syncs(base):
     a.ok("churn", count=1)
     a.ok("sync")
     b.ok("sync")
+    a.saving = True
     saving = a.start("churn", count=ROUNDS)
     n = met = 0
     last = time.monotonic() + 300
@@ -975,24 +1098,310 @@ def saves_during_syncs(base):
         m.sound()
         check([x["name"] for x in m.load(SNIPPETS)[3:]] == [f"mine {i}" for i in saved], f"{m.name}: {len(m.load(SNIPPETS)) - 3} of {ROUNDS + 1} snippets")
         check(m.load("config.json")["github_repos"] == [f"mine/{i}" for i in saved], f"{m.name}: settings were lost")
-        check([x["text"] for x in m.load("clipboard.json")] == [f"mine {i}" for i in range(ROUNDS - 1, ROUNDS - 201, -1)], f"{m.name}: clipboard entries were lost")
+    check([x["text"] for x in a.load("clipboard.json")] == [f"{MARK} {i}" for i in range(ROUNDS - 1, ROUNDS - 201, -1)], "clipboard entries were lost")
+    check([x["name"] for x in a.load(HIDDEN)[1:]] == [f"{MARK} {i}" for i in saved], "sensitive snippets were lost")
+    check([x["name"] for x in b.load(HIDDEN)] == [f"{MARK} b"], "sensitive snippets travelled")
     check(len(a.read("analytics.jsonl").splitlines()) == ROUNDS + 1, "events were lost")
 
 
 def what_is_pushed(base):
-    everything = [
-        "config.json", "config.json.corrupt", "clipboard.json", "recommender_state.json", "analytics.jsonl", "apps_cache.json", "icons/x.png",
-        "instance.lock", "lock", "x.tmp", "workspaces/p/snippets.json", "workspaces/p/quicklinks.json", "workspaces/deleted/snippets.json", "themes/x.json", ".DS_Store",
+    private = [
+        "clipboard.json", "recommender_state.json", "config.json.corrupt", "config.json.damaged-1", "clipboard.json.damaged-2", "workspaces/p/snippets.json.damaged-1",
+        "workspaces/deleted/snippets.private.json", HIDDEN, "migration/report.json", "migration/kept/clipboard.json", "migration/kept/workspaces/p/snippets.json",
     ]
-    left_out = {"analytics.jsonl", "apps_cache.json", "icons/x.png", "x.tmp"}
+    backed_up = [
+        "config.json", "recents.json", "zoom.json", "instance.lock", "lock", LINKS, "workspaces/deleted/quicklinks.json", "themes/x.json",
+        "themes/clipboard.json", ".DS_Store",
+    ]
+    lists = [SNIPPETS, "workspaces/deleted/snippets.json"]
+    never = ["apps_cache.json", "icons/x.png", "x.tmp", "clipboard.json.tmp", f"{HIDDEN}.tmp", "migration.1.2.tmp/data/clipboard.json"]
     for analytics in False, True:
         for w in worlds(base / str(analytics)):
             a = w.machine("a")
-            for name in everything:
+            for name in [*backed_up, "analytics.jsonl"]:
                 a.write(name, "{}")
+            for name in lists:
+                a.write(name, "[]")
+            for name in private + never:
+                a.write(name, [secret(MARK)])
             a.ok("init", include_analytics=analytics)
-            want = {".gitignore", *everything} - left_out | ({"analytics.jsonl"} if analytics else set())
+            want = {".gitignore", *backed_up, *lists} | ({"analytics.jsonl"} if analytics else set()) | (set(private) if w.program == RUST else set())
             check(set(w.names()) == want, f"{w.program}: {set(w.names()) ^ want}")
+
+
+def snippet(name, text=None, rev=1, **more):
+    return items(name)[0] | {"text": text or f"text of {name}", "rev": rev} | more
+
+
+def secret(name, **more):
+    return snippet(name, f"{MARK} {name}", sensitive=True, **more)
+
+
+def upgraded(m):
+    """The same folder, opened by this version from now on."""
+    m.program = BLOOD
+    return m
+
+
+def old_backup(w):
+    # As the Rust version leaves it: everything in one list, and all of it on the remote.
+    a = w.machine("a")
+    a.program = RUST
+    store_files(a)
+    a.write(SNIPPETS, [snippet("one"), secret("s1"), snippet("two"), secret("s2", deleted=True), snippet("three")])
+    a.write("clipboard.json", items(f"{MARK} clip"))
+    a.write("recommender_state.json", {MARK: 1})
+    a.ok("init")
+    return a
+
+
+def listed(m):
+    return [(x["id"], x["text"]) for x in json.loads(m.ok("list"))]
+
+
+def shared(w):
+    return json.loads(w.show(SNIPPETS))
+
+
+def is_private_only_here(a):
+    w = a.world
+    check(MARK not in w.show(SNIPPETS) and not [n for n in w.names() if PRIVATE.fullmatch(n)], f"still in the newest commit: {w.names()} {w.show(SNIPPETS)}")
+    check(MARK in a.read("clipboard.json") and not any(x.get("sensitive") for x in a.load(SNIPPETS)), "not separated")
+
+
+def first_backup_after_upgrade(base):
+    for op in "sync", "pull", "force":
+        w = World(base / op, BLOOD)
+        a = upgraded(old_backup(w))
+        before, clip = [("one", "text of one"), ("s1", f"{MARK} s1"), ("two", "text of two"), ("three", "text of three")], a.read("clipboard.json")
+        check(listed(a) == before, f"{listed(a)}")
+        check(a.ok("status")["dirty_count"] == 0, "an upgrade alone counts as a change")
+        a.ok(op)
+        a.ok("sync")
+        is_private_only_here(a)
+        check(listed(a) == before and a.read("clipboard.json") == clip, f"{op}: {listed(a)}")
+        check([x["id"] for x in a.load(HIDDEN)] == ["s1", "s2"] and [x["id"] for x in shared(w)] == ["one", "two", "three"], f"{a.load(HIDDEN)}")
+        check(a.ok("status")["dirty_count"] == 0, "not clean")
+        history = w.history().count("smallcast@local")
+        a.ok("sync")
+        check(w.history().count("smallcast@local") == history, "a second sync made a commit")
+
+
+def old_app_changed_it_meanwhile(base):
+    for op in "sync", "pull":
+        w = World(base / op, BLOOD)
+        a = old_backup(w)
+        b = w.machine("b")
+        b.program = RUST
+        b.join()
+        theirs = [snippet("one", "from b", rev=2), secret("s1"), snippet("two"), secret("s2", deleted=True), snippet("three"), secret("s3")]
+        b.write(SNIPPETS, theirs)
+        b.write("clipboard.json", items(f"{MARK} b", f"{MARK} clip"))
+        b.write("recommender_state.json", {MARK: 2})
+        b.ok("sync")
+        upgraded(a)
+        a.write("clipboard.json", items(f"{MARK} a", f"{MARK} clip"))
+        a.write("recommender_state.json", {MARK: 3})
+        a.write("themes/a.json", {})
+        a.ok(op)
+        a.ok("sync")
+        is_private_only_here(a)
+        check(a.load("clipboard.json") == items(f"{MARK} a", f"{MARK} clip"), "the clipboard history changed")
+        check(dict(listed(a)) == {"one": "from b", "s1": f"{MARK} s1", "two": "text of two", "three": "text of three", "s3": f"{MARK} s3"}, f"{listed(a)}")
+        # Not ours to prevent: git takes a file away that another machine stopped tracking.
+        b.ok("sync")
+        check(not (b.root / "clipboard.json").exists() and MARK not in b.read(SNIPPETS), "the Rust version now keeps what left the backup")
+        w.public.clear()
+        b.write("clipboard.json", items(f"{MARK} b2"))
+        b.write(SNIPPETS, b.load(SNIPPETS) + [secret("s4")])
+        b.ok("sync")
+        a.ok("sync")
+        is_private_only_here(a)
+        check("s4" in dict(listed(a)), "what the Rust version pushed is lost")
+
+
+def old_app_left_commits_behind(base):
+    for op in "sync", "force", "init":
+        w = World(base / op, BLOOD)
+        a = old_backup(w)
+        w.remote.rename(w.base / "away")
+        for n in range(2):
+            a.write("clipboard.json", items(f"{MARK} later {n}"))
+            a.write(SNIPPETS, [*a.load(SNIPPETS), snippet(f"n{n}"), secret(f"later{n}")])
+            a.fails("sync")
+        (w.base / "away").rename(w.remote)
+        upgraded(a)
+        if op == "init":
+            w.remote.rename(w.base / "old")
+            git("init", "--quiet", "--bare", "--initial-branch=main", w.remote)
+            w.public.clear()
+        a.ok(op)
+        a.ok("sync")
+        is_private_only_here(a)
+        check([x["id"] for x in shared(w)] == ["one", "two", "three", "n0", "n1"], f"{shared(w)}")
+        w.public.clear() if op == "init" else None
+        a.ok("sync", branch="other")
+        check(len(listed(a)) == 8, f"{listed(a)}")
+
+
+def never_seen_branch(base):
+    w = World(base / "w", BLOOD)
+    a = upgraded(old_backup(w))
+    git("--git-dir", w.remote, "update-ref", "-d", "refs/heads/main")
+    git("--git-dir", w.remote, "-c", "gc.reflogExpire=now", "gc", "--quiet", "--prune=now")
+    w.public.clear()
+    a.ok("sync")
+    is_private_only_here(a)
+
+
+def marked_later(base):
+    for pushed in True, False:
+        w = World(base / str(pushed), BLOOD)
+        a = w.first()
+        a.write(SNIPPETS, [snippet("one"), *([snippet("s", "marked later")] if pushed else []), snippet("two")])
+        a.ok("init")
+        if not pushed:
+            # Committed while there was no remote to push to.
+            w.remote.rename(w.base / "away")
+            a.write(SNIPPETS, [snippet("one"), snippet("s", "marked later"), snippet("two")])
+            a.fails("sync")
+            (w.base / "away").rename(w.remote)
+        w.seen()
+        w.marks.append("marked later")
+        a.ok("change", ask={"id": "s", "sensitive": True})
+        a.write("themes/x.json", {})
+        a.ok("sync")
+        check([x["id"] for x in shared(w)] == ["one", "two"], f"{shared(w)}")
+        check([x[0] for x in listed(a) if MARK not in x[0]] == ["one", "s", "two"], f"{listed(a)}")
+        a.ok("delete", ask={"id": "s"})
+        a.write("themes/x.json", {"x": 1})
+        a.ok("sync")
+        check([x["id"] for x in shared(w)] == ["one", "two"] and any(x["id"] == "s" and x["deleted"] for x in a.load(HIDDEN)), "the deletion marker")
+
+
+def unmarked(base):
+    w = World(base / "w", BLOOD)
+    a = w.first()
+    a.ok("init")
+    a.write(HIDDEN, [snippet("s", f"{MARK} s", sensitive=True, placed_after="one")])
+    a.ok("sync")
+    a.ok("change", ask={"id": "s", "sensitive": False, "text": "for all"})
+    a.ok("sync")
+    check([(x["id"], x["text"]) for x in shared(w)][:2] == [("one", "text of one"), ("s", "for all")] and a.load(HIDDEN) == [], f"{shared(w)}")
+
+
+def marked_here_changed_there(base):
+    for rev, deleted, want in (2, False, "mine"), (3, False, "both"), (3, True, "kept"), (2, True, "mine"):
+        for op in "sync", "pull":
+            w = World(base / f"{rev}-{deleted}-{op}", BLOOD)
+            a, b = w.two()
+            b.write(SNIPPETS, [snippet("one"), snippet("two", "from b", rev=rev, deleted=deleted), snippet("three")])
+            b.ok("sync")
+            a.ok("change", ask={"id": "two", "sensitive": True, "text": f"{MARK} two"})
+            check(next(x["rev"] for x in a.load(HIDDEN) if x["id"] == "two") == 2, "rev")
+            a.ok(op)
+            for _ in range(2):
+                got = {i: t for i, t in listed(a) if i.startswith("two")}
+                wanted = {"mine": {"two": f"{MARK} two"}, "both": {"two": "from b", "two-kept": f"{MARK} two"}, "kept": {"two-kept": f"{MARK} two"}}[want]
+                check(got == wanted, f"rev {rev} {deleted}: {got}")
+                a.ok("sync")
+            check([x["id"] for x in shared(w)] == (["one", "three"] if want == "mine" else ["one", "two", "three"]), f"{shared(w)}")
+            b.ok("sync")
+
+
+def damaged_snippets(base):
+    cases = {"shared": SNIPPETS, "private": HIDDEN}
+    for name, file in cases.items():
+        w = World(base / name, BLOOD)
+        a = w.first()
+        a.ok("init")
+        a.write(file, f'[{{"id": "x", "text": "{MARK} cut off')
+        a.write("themes/x.json", {})
+        before, had = a.everything(), w.objects().keys()
+        for op in "sync", "pull", "force":
+            a.fails(op, f"{file} is damaged")
+            check(a.everything() == before and w.objects().keys() == had, f"{op} changed something")
+        a.write(file, [])
+        a.ok("sync")
+    w = World(base / "theirs", BLOOD)
+    a, b = w.two()
+    b.program = RUST
+    b.write(SNIPPETS, "[<<<<<<<")
+    b.ok("sync")
+    a.write("themes/x.json", {})
+    before = a.everything()
+    a.fails("sync", "snippets.json is damaged")
+    check(a.everything() == before, "changed")
+    a.ok("force")
+
+
+def killed_after_upgrade(when, first, base):
+    folder = shim(base)
+    for at in range(first, 200, 4):
+        w = World(base / f"{when}-{at}", BLOOD)
+        a = old_backup(w)
+        b = w.machine("b")
+        b.program = RUST
+        b.join()
+        b.write(SNIPPETS, [*b.load(SNIPPETS), secret("s3"), snippet("four")])
+        b.write("clipboard.json", items(f"{MARK} b"))
+        b.ok("sync")
+        w.remote.rename(w.base / "away")
+        a.write("clipboard.json", items(f"{MARK} a"))
+        a.fails("sync")
+        (w.base / "away").rename(w.remote)
+        upgraded(a)
+        a.before = a.own()
+        if not killed_run(a, folder, "sync", at, when):
+            break
+        a.kept("killed sync")
+        w.leaks("a killed sync")
+        a.sound()
+        a_minute_later(a)
+        a.ok("sync")
+        a.tidy()
+        is_private_only_here(a)
+        ids = [x for x, _ in listed(a)]
+        check(sorted(ids) == ["four", "one", "s1", "s3", "three", "two"], f"killed {when} git {at}: {ids}")
+        shutil.rmtree(w.base)
+    check(at > 40, f"only {at} places to stop at")
+
+
+def mixed(seed, base):
+    # Two machines with this version and one with the Rust version on one remote, and private things everywhere.
+    r = random.Random(seed)
+    w = World(base / "w", BLOOD)
+    a = upgraded(old_backup(w))
+    b, old = w.machine("b", joined=True), w.machine("old")
+    old.program = RUST
+    old.join()
+    refused = 0
+    for n in range(14):
+        m = r.choice([a, a, b, b, old])
+        for _ in range(r.randint(0, 3)):
+            path = m.root / SNIPPETS
+            snippets = m.load(SNIPPETS) if path.exists() else []
+            kind = r.choice(["plain", "secret", "clip", "mark", "delete", "change", "theme"])
+            ids = [x["id"] for x in (snippets if m is old else json.loads(m.ok("list")))]
+            if kind in ("plain", "secret"):
+                snippets.insert(r.randint(0, len(snippets)), (secret if kind == "secret" else snippet)(f"{m.name}{n}{r.randint(0, 999)}"))
+                m.write(SNIPPETS, snippets)
+            elif kind == "clip":
+                m.write("clipboard.json", items(f"{MARK} {m.name} {n}"))
+            elif kind == "theme":
+                m.write(f"themes/{m.name}.json", {"n": n})
+            elif m is not old and ids:
+                x = r.choice(ids)
+                m.ok("delete", ask={"id": x}) if kind == "delete" else m.ok("change", ask={"id": x, "text": f"{MARK} {n}", "sensitive": True})
+        op = r.choice(["sync", "sync", "sync", "pull", "force"])
+        result = m.run(op)
+        if failed(result):
+            refused += 1
+            check(any(why in result["error"] for why in ["Pull/rebase failed", "Pull failed", "Another machine", "stale info"]), f"{m.name} {op}: {result}")
+            if m is not old or r.random() < 0.5:
+                m.run("force")
+        m.sound() if m is not old else None
+    return refused
 
 
 def file_watcher(base):
@@ -1090,17 +1499,22 @@ def file_becomes_folder(base):
 
 
 CASES = [
-    hanging_network, saves_during_syncs, users_git_settings, killed_in_conflict, advice_after_full_remote, overwritten_remote, overwritten_then_put_back,
+    hanging_network, saves_during_syncs, users_git_settings, killed_in_conflict, advice_after_full_remote, overwritten_remote, put_back_to_an_older_one, overwritten_then_put_back,
     force_push_with_changes, force_push_is_leased, pull_with_changes, lookalike_files, analytics_turned_off, private_log_kept, no_identity, branch_changed,
     branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
-    clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder,
+    clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder, first_backup_after_upgrade, old_app_changed_it_meanwhile,
+    old_app_left_commits_behind, never_seen_branch, marked_later, unmarked, marked_here_changed_there, damaged_snippets,
 ]
 if MAC:
     CASES += [file_watcher, names_one_to_the_disk]
 SPECIAL = {f"killed_while_placing-{seed}": partial(killed_while_placing, seed) for seed in range(4)}
 SPECIAL |= {f"killed_anywhere-{when}-{first}": partial(killed_anywhere, when, first) for when in ("before", "after") for first in range(1, 5)}
+SPECIAL |= {f"killed_after_upgrade-{when}-{first}": partial(killed_after_upgrade, when, first) for when in ("before", "after") for first in range(1, 5)}
+SPECIAL |= {f"mixed-{seed}": partial(mixed, seed) for seed in range(60)}
 SPECIAL |= {f"killed_setup-{when}": partial(killed_setup, when) for when in ("before", "after")}
 SPECIAL |= {case.__name__: case for case in CASES}
+ONLY = sys.argv[4] if len(sys.argv) > 4 else ""
+SPECIAL = {name: case for name, case in SPECIAL.items() if re.match(ONLY, name)}
 
 
 def special(name):
