@@ -29,7 +29,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-    <img src="docs/assets/demo-light.gif" alt="Typing notes finds an app, two files, a quicklink and a snippet. Going down to the snippet and pressing Return copies it." width="100%">
+    <img src="docs/assets/demo-light.gif" alt="Typing notes finds an app, files, a quicklink and snippets. Going down to a snippet and pressing Return copies it." width="100%">
   </picture>
 </p>
 
@@ -43,29 +43,31 @@
 
 <table>
   <tr>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/files-dark.webp"><img src="docs/assets/files-light.webp" alt="Files found for the word plan, with small pictures of the images"></picture>
       <br><b>Files</b><br>Search your home folder, narrow it with <code>:png</code> or <code>:newest</code>, and drag a row into any app.
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/snippets-dark.webp"><img src="docs/assets/snippets-light.webp" alt="A list of snippets with their keywords"></picture>
       <br><b>Snippets and quicklinks</b><br>Paste saved text at the cursor, or open a saved address that asks for its <code>{words}</code> first.
     </td>
-    <td width="33%" valign="top">
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/clipboard-dark.webp"><img src="docs/assets/clipboard-light.webp" alt="The clipboard history with the age of each entry"></picture>
       <br><b>Clipboard history</b><br><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> lists the last 200 texts you copied, and <kbd>↵</kbd> pastes one again.
     </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots-dark.webp"><img src="docs/assets/screenshots-light.webp" alt="A list of screenshots with a large preview of the selected one"></picture>
       <br><b>Screenshots</b><br>See the newest first with a preview, and press <kbd>↵</kbd> to copy the picture.
     </td>
-    <td width="33%" valign="top">
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.webp"><img src="docs/assets/agents-light.webp" alt="Running Claude Code sessions with folder, branch, terminal and running time"></picture>
       <br><b>Claude Code agents</b><br>See each running session with its folder and branch, and press <kbd>↵</kbd> to bring its terminal forward.
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/pulls-dark.webp"><img src="docs/assets/pulls-light.webp" alt="Open pull requests of two repositories"></picture>
       <br><b>GitHub</b><br>List open pull requests and search issues in the repositories you choose, or see what is assigned to you.
     </td>
@@ -87,7 +89,7 @@ open /Applications/smallcast.app
 ```
 
 - **Shortcut.** Spotlight uses <kbd>⌘</kbd> <kbd>Space</kbd> too. Turn it off in System Settings → Keyboard → Keyboard Shortcuts → Spotlight.
-- **Accessibility.** Allow smallcast in System Settings → Privacy & Security → Accessibility, so it can paste for you and lock the screen. Without it, snippets still land on the clipboard.
+- **Accessibility.** Allow smallcast in System Settings → Privacy & Security → Accessibility, so it can paste for you and lock the screen. Without it, snippets still land on the clipboard. macOS may ask again after each rebuild, because the app is signed ad hoc, without a developer certificate.
 - **File search** needs [fsearch](https://github.com/noahdunnagan/fsearch) at `~/.local/bin/fsearch`. **GitHub** needs the [`gh`](https://cli.github.com) command, signed in.
 
 If you used the earlier smallcast, remove that app before you copy this one. The first start copies your snippets, links and settings, and leaves the old folder as it is.
@@ -147,7 +149,7 @@ A snippet marked sensitive is hidden on screen. It is not encrypted on disk.
 smallcast has no telemetry and no update check. It uses the network in two cases:
 
 - **GitHub.** When you open a GitHub list or search issues, it runs `gh` with the login you already have.
-- **Git backup.** Only if you set it up, it pushes the folder to the repository you name. That includes your snippets and clipboard history, so use a private one. The search log stays out unless you include it.
+- **Git backup.** Only if you set it up, it pushes this folder to the repository you name. Use a private one. Clipboard history and snippets marked sensitive are never backed up. The search log is backed up only if you include it.
 
 ## Credits
 

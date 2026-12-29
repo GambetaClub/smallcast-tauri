@@ -24,8 +24,9 @@ priv const F17: u32 = 64
 /// `list` is the command that opens a list, and nothing for the first screen; `rows` is how many rows must be there.
 priv struct Scene { name: str, list: str = "", text: str = "", rows: u64 }
 
-priv const SCENES: [Scene; 7] = [
-    Scene { name: "all", text: "notes", rows: 6 },
+priv const SEARCH: Scene = Scene { name: "all", text: "notes", rows: 8 }
+
+priv const SCENES: [Scene; 6] = [
     Scene { name: "files", list: "Find Files", text: "plan", rows: 5 },
     Scene { name: "snippets", list: "Search Snippets", rows: 5 },
     Scene { name: "clipboard", list: "Show Clipboard History", rows: 5 },
@@ -99,8 +100,7 @@ priv fn take(mut r: Rig, desk: smallcast.Desk, s: Scene) needs { App } {
     let rows = s.rows
     let name = s.name.clone()
     wait(mut r, desk, "$name has $rows rows") { p => p.palette.launcher.len() >= rows }
-    settle(mut r, desk, 400)
-    settle(mut r, desk, 900)
+    settle(mut r, desk, 1300)
     save(mut r, s.name)
     close(mut r, desk)
 }
@@ -151,6 +151,8 @@ pub fn main() -> u8 {
             rig.panel.begin(desk)
             wait(mut rig, desk, "the lists are loaded") { p => p.palette.launcher.lists.apps.len() > 0 && p.palette.icons.len() > 0 }
             settle(mut rig, desk, 500)
+            // The film runs a snippet, which then ranks first, so the search comes before it.
+            take(mut rig, desk, SEARCH)
             film(mut rig, desk)
             for s in SCENES { take(mut rig, desk, s) }
             desk.close()

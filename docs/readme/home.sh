@@ -16,6 +16,7 @@ cat > "$data/workspaces/default/snippets.json" <<EOF
 [{"id":"s1","name":"Bug report","keyword":"bug","text":"What happened:\nWhat I expected:\nSteps to see it again:\n1. ",$at},
  {"id":"s2","name":"Call follow-up","keyword":"cfu","text":"Thanks for the call today. Here is what we agreed on:\n\n- \n\nI will write again on Friday.",$at},
  {"id":"s3","name":"Meeting notes","keyword":"mn","text":"Present:\nDecided:\nNext steps:",$at},
+ {"id":"s6","name":"Handover notes","keyword":"hn","text":"Done:\nOpen:\nWho to ask:",$at},
  {"id":"s4","name":"Out of office","keyword":"ooo","text":"I am away until Monday and will answer then.",$at},
  {"id":"s5","name":"Wi-Fi password","text":"not a real one",$at,"sensitive":true}]
 EOF
@@ -36,6 +37,8 @@ printf '[%s,%s,%s,%s,%s,%s,%s]' \
 file() { mkfile -n "$2" "$home/$1"; touch -t "$(date -v"-$3" +%Y%m%d%H%M)" "$home/$1"; }
 file Documents/call-notes.rtf 6k 5H
 file Documents/Trips/packing-notes.pdf 214k 3d
+file Documents/Garden/garden-notes.rtf 9k 6d
+file Documents/Trips/ferry-notes.pdf 120k 8d
 file Documents/Garden/garden-plan.pdf 480k 9d
 file Documents/Trips/trip-plan.ics 4k 2d
 file Documents/plan-2027.rtf 88k 20H
@@ -63,17 +66,17 @@ esac
 EOF
 program lsof <<'EOF'
 case "$*" in
-*"-p 101"*) echo n/Users/alex/Code/orbit ;;
-*"-p 102"*) echo n/Users/alex/Code/website ;;
-*"-p 103"*) echo n/Users/alex/Code/notes ;;
-*"-p 104"*) echo n/Users/alex/Code/recipes ;;
+*"-p 101"*) echo n/Users/alex/orbit ;;
+*"-p 102"*) echo n/Users/alex/website ;;
+*"-p 103"*) echo n/Users/alex/notes ;;
+*"-p 104"*) echo n/Users/alex/recipes ;;
 esac
 EOF
 program git <<'EOF'
 case "$*" in
 *config*) exit 1 ;;
-*orbit*) printf '# branch.head fix-empty-list\n1 .M N... main.ts\n' ;;
-*website*) echo '# branch.head new-home-page' ;;
+*orbit*) printf '# branch.head fix-list\n1 .M N... main.ts\n' ;;
+*website*) echo '# branch.head new-home' ;;
 *) echo '# branch.head main' ;;
 esac
 EOF
