@@ -2,7 +2,20 @@
 
 Measured on 28 and 29 December 2026 on an Apple M5 (Mac17,2) with 24 GB and macOS 26.6.2, while the Mac was in normal use.
 
-## Results
+## On the screen
+
+From the key press to the picture on the screen, in ms. The middle value comes first, and 95 of 100 were quicker than the value in brackets.
+
+| | This app | Tauri version |
+|---|---|---|
+| Opening the panel | 28 (35) | 25 (37) |
+| An arrow key, selection moved | 17 (21) | 28 (37) |
+| A letter, something changes | 14 (20) | 27 (36) |
+| A letter, the final list is there | 27 (101) | 59 (230) |
+
+This app shows the final list about twice as soon while typing. Opening is not faster. Both apps wait for the file search, a separate program, and that makes the slowest letters slow.
+
+## Without a screen
 
 | | This app | Tauri version |
 |---|---|---|
@@ -20,6 +33,8 @@ Measured on 28 and 29 December 2026 on an Apple M5 (Mac17,2) with 24 GB and macO
 
 ## How
 
+**On the screen.** `desktop/bench/e2e.swift` at commit `9d9e8fd` presses the keys and reads the time of each picture from macOS's screen capture. It typed "sy", "terminal", "activity monitor" and "settings". The order was this app, Tauri, Tauri, this app, with 8 rounds each: 136 letters, 16 arrow keys and 16 openings for each app. The two runs of each app agreed. The Tauri version ran on a copy of its data and searched the same files. No keys or clicks by a person got in between.
+
 **This app.** `native/app/check.sh measure` drives the real app while it is hidden. It presses 320 keys, a mix of letters, deletes and arrows, and stops the clock when the finished frame is handed to macOS. The list was short: the apps of a test folder. `launcher.parity.main bench` times finding and sorting alone, over 400 entries and 18,800 typed letters, three times.
 
 **Tauri version.** Its production page ran in a WebKit view that macOS treated as visible, placed outside the screen. The Rust side was replaced by fixed answers: the same 400 entries and five phrases as in the bench above. The clock stops when the list is right and laid out. Processor time is that of the web page's process, less the cost of measuring. 517 letters over three runs.
@@ -28,5 +43,5 @@ Measured on 28 and 29 December 2026 on an Apple M5 (Mac17,2) with 24 GB and macO
 
 ## What this does not show
 
-- How soon the result is on the screen. macOS adds its own delay to both apps, and that is longer than the work above. On the screen, the Tauri version needed 40 to 109 ms for 95 of 100 actions, depending on the action. This app has not had that test.
-- An exact ratio. The lists and the mix of keys differ, and the Tauri numbers leave out its drawing, its Rust side and three of its four processes.
+- An exact ratio for the work per key. The lists and the mix of keys differ, and the Tauri numbers leave out its drawing, its Rust side and three of its four processes.
+- Other Macs. Everything ran on one, with a screen that refreshes 120 times a second.
