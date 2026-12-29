@@ -107,9 +107,11 @@ If you used the Tauri version, the first start copies your snippets, links and s
 | App on disk | 6.6 MB | 16.4 MB |
 | Memory while hidden, after use | 71 to 82 MB, 1 process | about 423 MB, 4 processes |
 | Processor time per key | 0.85 ms | 8 to 9 ms |
-| Work per key, slowest 5% start at | 1.3 ms, drawing included | 8 to 9 ms, before drawing |
+| Typing a letter: something changes on the screen | 14 ms | 27 ms |
+| Typing a letter: the final list is on the screen | 27 ms | 59 ms |
+| Opening the panel | 28 ms | 25 ms |
 
-<sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Both apps were timed without a window on the screen, so this is the work each app does and not how soon you see the result, which has not been compared yet. The two tests are not identical: [how it was measured](docs/speed.md).</sub>
+<sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. The times on the screen are middle values of 136 letters and 16 openings for each app, taken back to back. [All results, and how they were measured](docs/speed.md).</sub>
 
 ## Shortcuts
 
