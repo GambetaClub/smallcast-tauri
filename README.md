@@ -23,7 +23,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-15%2B-3b3b3b?style=flat" alt="macOS 15 or later">
   <img src="https://img.shields.io/badge/written%20in-Blood-3b3b3b?style=flat" alt="Written in Blood">
-  <img src="https://img.shields.io/badge/app%20size-6.0%20MB-3b3b3b?style=flat" alt="App size 6.0 MB">
+  <img src="https://img.shields.io/badge/app%20size-6.3%20MB-3b3b3b?style=flat" alt="App size 6.3 MB">
 </p>
 
 <p align="center">
@@ -83,25 +83,31 @@ There is no download yet, so you build it. You need a Mac with Apple silicon, ma
 ```sh
 git clone https://github.com/GambetaClub/smallcast.git
 cd smallcast
-native/app/bundle.sh
-cp -R native/app/build/smallcast.app /Applications/
+just install
 open /Applications/smallcast.app
+```
+
+`just install` also replaces an earlier smallcast. Without [`just`](https://just.systems), quit and delete the earlier app first, then use these two lines in place of `just install`:
+
+```sh
+native/app/bundle.sh
+mv native/app/build/smallcast.app /Applications/
 ```
 
 - **Shortcut.** Spotlight uses <kbd>⌘</kbd> <kbd>Space</kbd> too. Turn it off in System Settings → Keyboard → Keyboard Shortcuts → Spotlight.
 - **Accessibility.** Allow smallcast in System Settings → Privacy & Security → Accessibility, so it can paste for you and lock the screen. Without it, snippets still land on the clipboard. macOS may ask again after each rebuild, because the app is signed ad hoc, without a developer certificate.
 - **File search** needs [fsearch](https://github.com/noahdunnagan/fsearch) at `~/.local/bin/fsearch`. **GitHub** needs the [`gh`](https://cli.github.com) command, signed in.
 
-If you used the earlier smallcast, remove that app before you copy this one. The first start copies your snippets, links and settings, and leaves the old folder as it is.
+If you used the Tauri version, the first start copies your snippets, links and settings, and leaves the old folder as it is.
 
 ## Small
 
 | | This app | The Tauri version it replaces |
 |---|---|---|
-| App on disk | 6.0 MB | 16 MB |
+| App on disk | 6.3 MB | 16 MB |
 | Memory while hidden | about 50 MB, 1 process | about 423 MB, 4 processes |
 
-<sub>Measured on 28 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Memory is the footprint macOS reports, added up over all processes of the app.</sub>
+<sub>Memory measured on 28 December 2026 and size on 29 December, on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Memory is the footprint macOS reports, added up over all processes of the app.</sub>
 
 ## Shortcuts
 
@@ -140,16 +146,15 @@ If you used the earlier smallcast, remove that app before you copy this one. The
 Everything is in `~/Library/Application Support/smallcast-blood`, in plain files that only your user account can read:
 
 - `workspaces/default/snippets.json` and `quicklinks.json`, `config.json`, `recents.json`, `zoom.json`.
-- `clipboard.json` has the last 200 texts you copied. Copies that a password manager marks as secret are left out.
-- `analytics.jsonl` has your searches and what you ran. Show Analytics reads it and can delete it.
+- `snippets.private.json`, next to `snippets.json`, has the snippets you mark sensitive. They are hidden on screen, but not encrypted on disk.
+- `clipboard.json` has the last 200 texts you copied. Texts over 50,000 bytes and copies that a password manager marks as secret are not kept.
+- `analytics.jsonl` is the search log. It can hold what you typed in the search field, and it holds the names of what you ran, snippets included. It has no clipboard text. Show Analytics reads it and can delete it.
 - `recommender_state.json` exists only if you turn on the ranking that learns.
-
-A snippet marked sensitive is hidden on screen. It is not encrypted on disk.
 
 smallcast has no telemetry and no update check. It uses the network in two cases:
 
 - **GitHub.** When you open a GitHub list or search issues, it runs `gh` with the login you already have.
-- **Git backup.** Only if you set it up, it pushes this folder to the repository you name. Use a private one. Clipboard history and snippets marked sensitive are never backed up. The search log is backed up only if you include it.
+- **Git backup.** Only if you set it up, it pushes this folder to the repository you name. Use a private one. Clipboard history, snippets marked sensitive and the learned ranking are never backed up. The search log, with what you typed, is backed up only if you include it.
 
 ## Credits
 
