@@ -53,7 +53,7 @@ pub fn Store.update_config(mut s: Store, change: (mut Config) -> ())
     change(mut config)
     let path = config_path(s.root)
     let _ = config_of(config.to_json(), s.home) catch { Shape { why } => fail Corrupt { path: path.clone(), why }, _ => ? }
-    write(path, config.to_json())?
+    save_config(s.root, config)?
     s.config = config
 }
 
@@ -255,10 +255,13 @@ priv fn config_path(root: str) -> str { std.path.join(root, "config.json") }
 priv fn load_config(root: str, home: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
     let path = config_path(root)
     try {
-        match read(path)? {
-            .Some(v) => config_of(v, home)?,
-            .None => new_config(root, home)?,
+        let .Some(v) = read(path)? else { return new_config(root, home)? }
+        let c = config_of(v, home)?
+        if synced_at(root)? is .Some(s) {
+            c.backup.last_synced_ms = s.last_synced_ms
+            c.backup.last_error = s.last_error.clone()
         }
+        c
     } catch {
         Shape { why } => fail Corrupt { path, why },
         _ => ?,
@@ -268,7 +271,7 @@ priv fn load_config(root: str, home: str) -> Config needs { std.sys.Fs } fails {
 priv fn new_config(root: str, home: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, Corrupt } {
     let path = config_path(root)
     let c = initial_config(workspace_folders(root)?, home) catch { Shape { why } => fail Corrupt { path, why }, _ => ? }
-    write(path, c.to_json())?
+    save_config(root, c)?
     c
 }
 

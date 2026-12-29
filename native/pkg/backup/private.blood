@@ -2,9 +2,10 @@ namespace backup
 
 // Never in a commit. Git reads each as a path argument, and `.gitignore` gets them too.
 // The model names every snippet that was used, and is trained again from the search log.
-priv const PRIVATE: [str; 6] = [
-    "clipboard.json", "recommender_state.json", "migration", "workspaces/*/${store.PRIVATE_SNIPPETS}", "*.damaged-*", "*.corrupt",
+priv const PRIVATE: [str; 7] = [
+    store.SYNCED, "clipboard.json", "recommender_state.json", "migration", "workspaces/*/${store.PRIVATE_SNIPPETS}", "*.damaged-*", "*.corrupt",
 ]
+priv const SETTINGS_FILE: str = "config.json"
 priv const SNIPPETS: str = "workspaces/*/snippets.json"
 
 priv struct Blob { workspace: str, path: str, id: str }
@@ -32,6 +33,7 @@ priv fn damaged(path: str) -> live.Failed {
 // Call with the store's lock held.
 priv fn separate(root: str) needs { std.sys.Fs } fails { live.Failed, std.sys.IoError } {
     store.separate_snippets(root) catch { store.Corrupt { path, .. } => fail damaged(path), _ => ? }
+    store.separate_synced(root)?
 }
 
 // Call with the store's lock held. Commits after `base` that hold something private become one that does not.
@@ -53,14 +55,19 @@ priv fn is_private_since(root: str, base: Option<str>) -> bool needs { live.Prog
         "HEAD",
     ]
     if base is .Some(b) { args.append_move(["--not", b.clone()]) }
-    args.append_move(["--", SNIPPETS])
+    args.append_move(["--", SNIPPETS, SETTINGS_FILE])
     for p in PRIVATE { args.push(p.clone()) }
     // ":<old mode> <new mode> <old id> <new id> M\t<path>"
     for line in said(git(root, args)?, "git log")?.lines() {
         if line.is_empty() { continue }
         if !line.starts_with(":") { return true }
         let sides = line.split("\t")
-        let .Some(blob) = blob_of(sides[1], sides[0].split(" ")[3]) else { return true }
+        let id = sides[0].split(" ")[3].clone()
+        if sides[1] == SETTINGS_FILE {
+            if settings_only(root, id)?.is_some() { return true }
+            continue
+        }
+        let .Some(blob) = blob_of(sides[1], id) else { return true }
         let .Some(items) = snippets(root, blob)? else { return true }
         let here = private_here(root, blob)?
         if (items.any { x => is_private(x, here) }) { return true }
@@ -76,6 +83,11 @@ priv fn blob_of(path: str, id: str) -> Option<Blob> {
 
 priv fn snippets(root: str, blob: Blob) -> Option<Vec<store.Snippet>> needs { live.Programs } fails { live.Failed } {
     store.snippets_in(text_of(root, blob.id)?)
+}
+
+// Every machine has its own time of the last backup, so in the settings two of them would never agree.
+priv fn settings_only(root: str, id: str) -> Option<std.bytes.Bytes> needs { live.Programs } fails { live.Failed } {
+    store.settings_only(text_of(root, id)?)
 }
 
 priv fn text_of(root: str, id: str) -> std.bytes.Bytes needs { live.Programs } fails { live.Failed } {
@@ -118,6 +130,9 @@ priv fn cleaned(root: str, commit: str, leaves: (store.Snippet, Vec<store.Snippe
         let here = private_here(root, blob)?
         let kept = [x.clone() for x in items if !leaves(x, here)]
         if kept.len() < items.len() { put(root, blob.path, store.snippets_text(kept))? }
+    }
+    if line_of(root, ["rev-parse", "--verify", "--quiet", "$commit:$SETTINGS_FILE"])? is .Some(id) {
+        if settings_only(root, id)? is .Some(text) { put(root, SETTINGS_FILE, text)? }
     }
     if succeeded(git_in_merge(root, ["diff-index", "--cached", "--quiet", commit.clone()])?) { return commit.clone() }
     put(root, ".gitignore", std.sys.Fs.read(std.path.join(root, ".gitignore"))?)?

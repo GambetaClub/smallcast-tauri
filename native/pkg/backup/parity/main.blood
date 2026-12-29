@@ -34,6 +34,7 @@ priv fn run(op: std.json.Value) -> std.json.Value
         store.open(root, root)?.delete_snippet(text(op, "id")?)?
         return .Null
     }
+    if name == "round" { return .Bool { value: round(root, op.get("now")?.as_u64() ?? 0)? } }
     let c = config(op.get("config")?)?
     if name == "status" { return status(backup.status(root, c)?) }
     if name == "due" {
@@ -48,6 +49,23 @@ priv fn run(op: std.json.Value) -> std.json.Value
         _ => fail std.NotFound {},
     }
     .Null
+}
+
+// What the app does when it looks whether to back up: the result goes into the settings.
+priv fn round(root: str, now_ms: u64) -> bool needs { live.Programs, std.sys.Fs } fails { live.Failed, std.sys.IoError, store.Corrupt } {
+    let s = store.open(root, root)?
+    let c = s.config.backup.clone()
+    let due = backup.is_due(c, now_ms) { =>
+        let now = backup.status(root, c)?
+        now.dirty_count > 0 || now.ahead > 0
+    }?
+    if !due { return false }
+    let failed: Option<str> = try { backup.sync(root, c)?; .None } catch { live.Failed { why } => .Some(why), _ => ? }
+    s.update_config { mut settings =>
+        if failed.is_none() { settings.backup.last_synced_ms = .Some(now_ms) }
+        settings.backup.last_error = failed.clone()
+    }?
+    true
 }
 
 // Every write the store can do, over and over.

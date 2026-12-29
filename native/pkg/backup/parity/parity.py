@@ -28,8 +28,8 @@ GIT = shutil.which("git")
 JOBS = 8
 MARK = "pr1vate"
 # What the Rust version backs up and this one must not. Its data folder in a comparison has none of it, and otherwise the two must agree.
-PRIVATE = re.compile(r"clipboard\.json|recommender_state\.json|migration/.*|workspaces/[^/]+/snippets\.private\.json|.*\.damaged-[^/]*|.*\.corrupt")
-IGNORED = b"/clipboard.json\n/recommender_state.json\n/migration\n/workspaces/*/snippets.private.json\n*.damaged-*\n*.corrupt\n"
+PRIVATE = re.compile(r"backup_state\.json|clipboard\.json|recommender_state\.json|migration/.*|workspaces/[^/]+/snippets\.private\.json|.*\.damaged-[^/]*|.*\.corrupt")
+IGNORED = b"/backup_state.json\n/clipboard.json\n/recommender_state.json\n/migration\n/workspaces/*/snippets.private.json\n*.damaged-*\n*.corrupt\n"
 THEIR_IGNORES = ["# Managed by smallcast \u2014 do not edit.\n.backup-git/\napps_cache.json\nicons/\n*.tmp\n".encode() + end for end in (b"", b"analytics.jsonl\n")]
 OUR_IGNORES = [text.replace(b"apps_cache", IGNORED + b"apps_cache") for text in THEIR_IGNORES]
 ME = "[user]\nname = smallcast\nemail = smallcast@local\n"
@@ -218,7 +218,7 @@ class Machine:
                 texts |= {x["text"]: bool(x.get("sensitive")) for x in json.loads(data) if not x["deleted"]}
             except (ValueError, TypeError):
                 pass
-        files = {n: d for n, d in self.everything().items() if PRIVATE.fullmatch(n) and "snippets" not in n}
+        files = {n: d for n, d in self.everything().items() if PRIVATE.fullmatch(n) and "snippets" not in n and n != "backup_state.json"}
         return texts, files
 
     def kept(self, op):
@@ -313,6 +313,9 @@ class World:
             git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", env=env)
         commit = git("commit-tree", "-p", "main", "-m", "planted", git("write-tree", env=env).strip(), env=env).strip()
         git("update-ref", "refs/heads/main", commit, env=env)
+
+    def commits(self):
+        return int(git("--git-dir", self.remote, "rev-list", "--count", "main"))
 
     def history(self):
         log = git("--git-dir", self.remote, "log", "--all", "--topo-order", "--raw", "--root", "--no-abbrev", "--no-renames", "--format=%an %ae %cn %ce %D %s")
@@ -1106,7 +1109,7 @@ def saves_during_syncs(base):
 
 def what_is_pushed(base):
     private = [
-        "clipboard.json", "recommender_state.json", "config.json.corrupt", "config.json.damaged-1", "clipboard.json.damaged-2", "workspaces/p/snippets.json.damaged-1",
+        "backup_state.json", "clipboard.json", "recommender_state.json", "config.json.corrupt", "config.json.damaged-1", "clipboard.json.damaged-2", "workspaces/p/snippets.json.damaged-1",
         "workspaces/deleted/snippets.private.json", HIDDEN, "migration/report.json", "migration/kept/clipboard.json", "migration/kept/workspaces/p/snippets.json",
     ]
     backed_up = [
@@ -1335,6 +1338,82 @@ def damaged_snippets(base):
     a.ok("force")
 
 
+HOUR = 3_600_000
+
+
+def settings_with_a_time(m, at, **more):
+    # As the versions before this one left it: the time of the last backup among what is backed up.
+    m.write("config.json", m.load("config.json") | {"backup": m.config | {"last_synced_ms": at, "last_error": None}} | more)
+
+
+def nothing_to_do_after_a_backup(base):
+    for before in None, 1000:
+        w = World(base / str(before), BLOOD)
+        a = w.first()
+        # So that the store has written every setting once.
+        a.ok("churn", count=1)
+        settings_with_a_time(a, before)
+        a.ok("init")
+        now = 10 * HOUR
+        for n in range(3):
+            a.write("themes/x.json", {"n": n})
+            now += HOUR
+            check(a.ok("round", ask={"now": now}) is True, "a change was not backed up")
+            check(a.load("backup_state.json") == {"last_synced_ms": now, "last_error": None}, a.read("backup_state.json"))
+            status, commits = a.ok("status"), w.commits()
+            check((status["dirty_count"], status["ahead"], status["behind"]) == (0, 0, 0), f"after a backup {status}")
+            for _ in range(10):
+                now += HOUR
+                check(a.ok("round", ask={"now": now}) is False, "backed up without a change")
+            check(w.commits() == commits, f"{w.commits() - commits} commits for nothing")
+        check("last_" not in w.show("config.json"), w.show("config.json"))
+        w.remote.rename(w.base / "away")
+        a.write("themes/x.json", {})
+        now += HOUR
+        a.ok("round", ask={"now": now})
+        (w.base / "away").rename(w.remote)
+        check("does not appear" in a.load("backup_state.json")["last_error"] and "last_" not in a.read("config.json"), "the error")
+        a.ok("round", ask={"now": now})
+        check(a.ok("status")["dirty_count"] == a.ok("status")["ahead"] == 0, "the error counts as a change")
+
+
+def two_times_never_conflict(base):
+    for other in BLOOD, RUST:
+        w = World(base / Path(other).name, BLOOD)
+        a = w.first()
+        settings_with_a_time(a, 1000)
+        a.program = RUST
+        a.ok("init")
+        b = w.machine("b", joined=True)
+        b.program = other
+        # Both wrote their own time, and one could not push it yet.
+        settings_with_a_time(b, 3000)
+        b.ok("sync")
+        w.remote.rename(w.base / "away")
+        settings_with_a_time(a, 2000)
+        a.fails("sync")
+        (w.base / "away").rename(w.remote)
+        w.seen()
+        upgraded(a)
+        now = 10 * HOUR
+        for n in range(5):
+            for m in b, a:
+                now += HOUR
+                if m.program == RUST:
+                    # The Rust version still conflicts with whoever changed the settings since its last sync, so it asks first.
+                    m.ok("sync")
+                m.write(f"themes/{m.name}.json", {"n": n})
+                if m.program == BLOOD:
+                    check(m.ok("round", ask={"now": now}) is True and m.load("backup_state.json")["last_error"] is None, m.read("backup_state.json"))
+                else:
+                    settings_with_a_time(m, now)
+                    m.ok("sync")
+        b.ok("sync")
+        check(a.load("themes/b.json") == b.load("themes/a.json") == {"n": 4}, "the machines did not meet")
+        a.ok("sync")
+        check("last_" not in w.show("config.json"), "a time is in the backup")
+
+
 def killed_after_upgrade(when, first, base):
     folder = shim(base)
     for at in range(first, 200, 4):
@@ -1504,6 +1583,7 @@ CASES = [
     branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
     clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder, first_backup_after_upgrade, old_app_changed_it_meanwhile,
     old_app_left_commits_behind, never_seen_branch, marked_later, unmarked, marked_here_changed_there, damaged_snippets,
+    nothing_to_do_after_a_backup, two_times_never_conflict,
 ]
 if MAC:
     CASES += [file_watcher, names_one_to_the_disk]
