@@ -22,6 +22,8 @@ pub enum Msg {
     CloseChip
     CloseError
     Form { inner: forms.Msg }
+    Report { inner: reports.Msg }
+    Scroll { dy: f32 }
     Back
     Zoom { steps: i64 }
     Focus
@@ -32,6 +34,8 @@ pub enum Wish {
     Zoom { zoom: f64 }
     Drag { path: str }
     Form { request: forms.Request }
+    Scroll { dy: f32 }
+    Report { msg: reports.Msg }
 }
 
 pub struct Shown { pub item: launcher.Item, pub row: launcher.Row, pub icon: ui.ImageId, pub kind: ui.ImageId }
@@ -68,6 +72,7 @@ pub struct Palette {
     pub form: Option<forms.Form> = .None
     /// Tells an answer for this form from one for a form that has been closed.
     pub form_number: u64 = 0
+    pub reports: reports.Reports
     mode: Option<launcher.Mode> = .None
     pressed: Option<Press> = .None
     looked: Look = Look {}
@@ -139,6 +144,8 @@ pub fn update(mut p: Palette, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             _ => p.tell_form(.Open, mut cmds)
         }
         .Form { inner } => p.tell_form(move inner, mut cmds)
+        .Report { inner } => p.wishes.push(.Report(move inner))
+        .Scroll { dy } => p.wishes.push(.Scroll(dy))
     }
     cmds
 }
@@ -168,6 +175,16 @@ priv fn Palette.follow_form(mut p: Palette) {
     f.light = p.light
     f.width = p.size().w
     p.form = .Some(move f)
+}
+
+/// The report that the launcher's view asks for.
+pub fn Palette.wanted_report(p: Palette) -> reports.Screen {
+    match p.launcher.view {
+        .Help => .Help
+        .Stats => .Stats
+        .Analytics => .Analytics
+        _ => .None
+    }
 }
 
 /// What an event leaves as it was: the lists themselves, or also which part of them is on screen.

@@ -9,7 +9,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: ButtonKind, 
         .Primary => (c.accent, ui.Color.over_srgb(c.accent, ui.Color.from_rgb(0x000000, 1.0), 0.08), c.back, ui.FACE_MEDIUM)
         .Dangerous => (c.fill_3, c.tint(c.danger, 0.12), c.danger, ui.FACE_REGULAR)
     }
-    let style = ui.Style { font: ui.Font.sized(12.0, face), color: .Some(ink), bg: .Some(back), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0) }
+    let style = ui.Style { font: ui.Font.sized(12.0, face), color: .Some(ink), bg: .Some(back), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), focus_for: v.scope_id().child(key) }
     if enabled {
         let live = v.style(ui.Style { hover_bg: .Some(hover), ..style })
         v.button_box(key, label, .Hug, .Hug, live, move msg)

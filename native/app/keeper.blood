@@ -11,6 +11,8 @@ pub enum Chore {
     Log { events: Vec<store.Event> }
     /// A save or delete of the form with that number.
     Keep { form: u64, request: forms.Request }
+    SumUp
+    ClearLog
 }
 
 /// What the other workers need from the config.
@@ -39,6 +41,8 @@ pub fn keep(desk: Desk, data: Option<str>) needs { Files, rank.Libm, NativeSys, 
         match move chore {
             .Ask { request } => desk.reply(.Step(k.answer(request, desk)))
             .Keep { form, request } => desk.reply(.Kept { form, failed: k.keep_item(request, desk) })
+            .SumUp => desk.reply(.Report(k.sum_up()))
+            .ClearLog => desk.reply(.Report(k.clear_log()))
             other => try { k.write(desk, move other)? } catch {
                 store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast blood: $path: $why")
                 std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast blood: $path: $kind")
@@ -59,6 +63,8 @@ priv fn keep_nothing(desk: Desk) needs { std.sys.Fs, NativeSys } {
                 other => .Done(number_of(other))
             }))
             .Keep { form, request } => desk.reply(.Kept { form, failed: .Some(refusal(request, NO_FOLDER)) })
+            .SumUp => desk.reply(.Report(.AnalyticsFailed(NO_FOLDER)))
+            .ClearLog => desk.reply(.Report(.ClearFailed(NO_FOLDER)))
             _ => ()
         }
     }
@@ -88,7 +94,7 @@ priv fn Keeper.write(mut k: Keeper, desk: Desk, move chore: Chore) needs { Files
             store.append_events(k.folder, events)?
             k.train()?
         }
-        .Ask { .. } | .Keep { .. } => ()
+        .Ask { .. } | .Keep { .. } | .SumUp | .ClearLog => ()
     }
 }
 
@@ -137,6 +143,18 @@ priv fn Keeper.change_items(mut k: Keeper, request: forms.Request, desk: Desk) n
         .Cancel | .ReadPrefill | .ReadPaste | .Copy { .. } => ()
     }
     k.store = .Some(s)
+}
+
+priv fn Keeper.sum_up(k: Keeper) -> reports.Msg needs { std.sys.Fs, std.sys.Clock } {
+    try { .AnalyticsLoaded(reports.Usage.new(store.summarize_events(k.folder)?)) } catch {
+        std.sys.IoError { kind, path } => .AnalyticsFailed("$path: $kind")
+    }
+}
+
+priv fn Keeper.clear_log(k: Keeper) -> reports.Msg needs { std.sys.Fs } {
+    try { store.clear_events(k.folder)?; .Cleared } catch {
+        std.sys.IoError { kind, path } => .ClearFailed("$path: $kind")
+    }
 }
 
 priv fn Keeper.answer(mut k: Keeper, request: launcher.Request, desk: Desk) -> launcher.Input needs { Files, NativeSys, rank.Libm } {

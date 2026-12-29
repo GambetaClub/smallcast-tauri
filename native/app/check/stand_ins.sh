@@ -8,7 +8,7 @@ stand_in() {
   { printf '#!/bin/sh\nPATH=/usr/bin:/bin\necho "%s $*" >> "$HOME/ran.log"\n' "$(basename "$1")"; cat; } > "$1"
   chmod +x "$1"
 }
-for name in open osascript pmset; do stand_in "$bin/$name" < /dev/null; done
+for name in open osascript; do stand_in "$bin/$name" < /dev/null; done
 echo 'exit 1' | stand_in "$bin/defaults"
 echo 'echo "# branch.head main"' | stand_in "$bin/git"
 stand_in "$bin/docker" <<'EOF'
@@ -38,6 +38,33 @@ case "$*" in
 *) printf 'p4343\nn*:5173\n' ;;
 esac
 EOF
+stand_in "$bin/pmset" <<'EOF'
+case "$*" in *batt) printf ' -InternalBattery-0 (id=0)\t87%%; discharging; 4:23 remaining present: true\n' ;; esac
+EOF
+stand_in "$bin/sysctl" <<'EOF'
+case "$2" in
+hw.memsize) echo 17179869184 ;;
+hw.ncpu) echo 10 ;;
+hw.model) echo Mac99,1 ;;
+machdep.cpu.brand_string) echo "Apple M9" ;;
+vm.loadavg) echo "{ 7.20 2.12 1.98 }" ;;
+kern.memorystatus_level) echo 85 ;;
+kern.boottime) echo "{ sec = 1767323045, usec = 1 } Fri Jan 2" ;;
+esac
+EOF
+stand_in "$bin/vm_stat" <<'EOF'
+if [ -e "$HOME/hang" ]; then echo $$ >> "$HOME/hung"; exec sleep 30; fi
+echo "Mach Virtual Memory Statistics: (page size of 16384 bytes)"
+echo "Pages active: 300000."
+echo "Pages wired down: 200000."
+echo "Pages occupied by compressor: 100000."
+EOF
+stand_in "$bin/df" <<'EOF'
+echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
+echo "/dev/disk1 900000000 1 300000000 1% 1 1 0% /"
+EOF
+echo 'echo blue-mac' | stand_in "$bin/hostname"
+echo 'case $1 in *Name) echo macOS ;; *) echo 26.0 ;; esac' | stand_in "$bin/sw_vers"
 stand_in "$bin/fsearch" <<'EOF'
 kind=f root= term=
 for word in $1; do
@@ -63,7 +90,7 @@ EOF
 HOME=$(mktemp -d)
 export HOME
 mkdir "$HOME/project"
-for name in open osascript pmset git docker gh ps lsof; do "$bin/$name" > /dev/null & done
+for name in open osascript pmset git docker gh ps lsof sysctl vm_stat df hostname sw_vers; do "$bin/$name" > /dev/null & done
 "$bin/fsearch" "in:\"$HOME\"" > /dev/null
 wait
 rm -r "$HOME"

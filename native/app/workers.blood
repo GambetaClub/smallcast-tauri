@@ -20,6 +20,7 @@ priv fn serve_all(desk: Desk) needs { Work, std.tasks.Tasks } {
         serve_newest(desk, desk.first_issues)
         run_errands(desk)
         load_looks(desk)
+        load_stats(desk)
     }
 }
 
@@ -63,6 +64,10 @@ priv fn run_errands(desk: Desk) needs { Work } {
             .Icons { ink, zoom } => desk.reply(.Icons(draw_icons(ink, zoom)))
         }
     }
+}
+
+priv fn load_stats(desk: Desk) needs { Work } {
+    while (try desk.stats.recv()).is_ok() { desk.reply(.Report(.StatsLoaded(live.system_stats()))) }
 }
 
 priv fn load_looks(desk: Desk) needs { Work } {

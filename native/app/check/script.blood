@@ -230,13 +230,6 @@ priv fn lists(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     tap(ENTER)
     r.expect(desk, "a settings pane opens") { _ => ran(home, "open x-apple.systempreferences:com.apple.BluetoothSettings\n") }
     close(mut r, desk)
-    pick(mut r, desk, "show help", "Show Help")
-    r.expect(desk, "an unbuilt screen shows") { p => p.shown && p.palette.launcher.view is .Help }
-    tap(ESCAPE)
-    r.expect(desk, "Escape goes back to the list") { p => p.shown && p.palette.launcher.view is .Palette }
-    tap(S)
-    r.expect(desk, "and the field takes keys again") { p => p.palette.query.value == "s" }
-    close(mut r, desk)
 
     enter(mut r, desk, "search snippets", "Search Snippets")
     r.expect(desk, "the snippets are listed") { p => p.palette.launcher.mode == .Snippets && p.palette.launcher.len() == 2 }
@@ -316,8 +309,9 @@ priv fn trouble(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     let took = (std.sys.Clock.now() - began) / 1_000_000
     note(mut r, took < 1500, "without waiting for it ($took ms)")
     close(mut r, desk)
+    hung_stats(mut r, desk)
     enter(mut r, desk, "docker containers", "Show Docker Containers")
-    r.expect(desk, "docker hangs again") { _ => (std.sys.Fs.read_text(hung) ?? "").lines().len() >= 2 }
+    r.expect(desk, "docker hangs again") { _ => (std.sys.Fs.read_text(hung) ?? "").lines().len() >= 3 }
 }
 
 priv fn afterwards(mut r: Rig, folder: str) needs { std.sys.Host } {

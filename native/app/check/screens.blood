@@ -6,6 +6,7 @@ priv const A: (u32, u32) = (0, 'a')
 priv const C: (u32, u32) = (8, 'c')
 priv const V: (u32, u32) = (9, 'v')
 priv const TAB: (u32, u32) = (48, 9)
+priv const PAGE_DOWN: (u32, u32) = (121, 0xF72D)
 priv const SPACE: (u32, u32) = (49, ' ')
 
 priv fn on_disk(home: str, name: str) -> str needs { std.sys.Fs } {
@@ -153,5 +154,92 @@ priv fn form_troubles(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Hos
     r.expect(desk, "Escape closes a form that is saving") { p => is_list(p) }
     typed("reply")
     r.expect(desk, "a form closed while it saves still updates the list, and what is typed there stays") { p => is_list(p) && p.palette.launcher.query == "reply" && title_of(p, 0) == "Blue reply again!" }
+    close(mut r, desk)
+}
+
+priv fn back(mut r: Rig, desk: smallcast.Desk) needs { App } {
+    tap(ESCAPE)
+    r.expect(desk, "Escape goes back to the list") { p => is_list(p) && p.palette.reports.page().is_none() }
+    tap(S)
+    r.expect(desk, "and the field takes keys again") { p => p.palette.query.value == "s" }
+    close(mut r, desk)
+}
+
+priv fn stats_of(p: smallcast.Panel) -> Option<reports.StatsPage> {
+    let page = p.palette.reports.page()?
+    if page.body is .Stats(s) { .Some(s) } else { .None }
+}
+
+priv fn analytics_of(p: smallcast.Panel) -> Option<reports.AnalyticsPage> {
+    let page = p.palette.reports.page()?
+    if page.body is .Analytics(a) { .Some(a) } else { .None }
+}
+
+priv fn lines_with(text: str, part: str) -> u64 {
+    let count: u64 = 0
+    for line in text.lines() { if line.contains(part) { count += 1 } }
+    count
+}
+
+priv fn times_asked(home: str) -> u64 needs { std.sys.Fs } { lines_with(std.sys.Fs.read_text(std.path.join(home, "ran.log")) ?? "", "vm_stat") }
+
+priv fn report_screens(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
+    let home = r.home.clone()
+    let board = own_board().name
+    pick(mut r, desk, "show help", "Show Help")
+    r.expect(desk, "Help shows") { p => p.palette.reports.page() is .Some(page) && page.body is .Help { .. } }
+    back(mut r, desk)
+
+    pick(mut r, desk, "show system stats", "Show System Stats")
+    r.expect(desk, "System Stats shows this Mac") { p => stats_of(p) is .Some(s) && s.cells[0].value == "blue-mac" && s.meters.len() == 4 }
+    let first = times_asked(home)
+    r.expect(desk, "the numbers renew by themselves") { _ => times_asked(home) > first }
+    for _ in 0..4 { tap(TAB) }
+    tap(SPACE)
+    r.expect(desk, "Copy puts them on the clipboard") { _ => on_board(board).starts_with("blue-mac — macOS 26.0\n") }
+    Keys.lose_focus()
+    r.expect(desk, "losing focus hides the panel") { p => !p.shown }
+    settle(mut r, desk, 200)
+    let last = times_asked(home)
+    settle(mut r, desk, 2300)
+    note(mut r, times_asked(home) == last, "a hidden panel asks for no more numbers")
+    open(mut r, desk)
+    r.expect(desk, "the panel opens with the list again") { p => is_list(p) && p.palette.reports.page().is_none() }
+    close(mut r, desk)
+
+    pick(mut r, desk, "show analytics", "Show Analytics")
+    r.expect(desk, "Analytics counts the last run too") { p => analytics_of(p) is .Some(a) && a.tiles[1].value == "${lines_with(on_disk(home, "analytics.jsonl"), "\"execute\"")}" }
+    note(mut r, on_disk(home, "analytics.jsonl").contains("\"execute\""), "the log is on disk")
+    for _ in 0..4 { tap(PAGE_DOWN) }
+    for _ in 0..3 { tap(TAB) }
+    tap(SPACE)
+    r.expect(desk, "Clear log asks first") { p => analytics_of(p) is .Some(a) && a.question.is_some() }
+    tap(ESCAPE)
+    r.expect(desk, "Escape takes the question back and the screen stays") { p => analytics_of(p) is .Some(a) && a.question.is_none() }
+    note(mut r, !on_disk(home, "analytics.jsonl").is_empty(), "and the log is still there")
+    // One step up leaves the button in view and the room for the question below the edge.
+    tap(UP)
+    for _ in 0..3 { tap(TAB) }
+    tap(SPACE)
+    r.expect(desk, "it asks again") { p => analytics_of(p) is .Some(a) && a.question.is_some() }
+    for _ in 0..3 { tap(TAB) }
+    tap(SPACE)
+    r.expect(desk, "Delete empties the log") { p => p.palette.reports.page() is .Some(page) && page.body is .Notice { .. } && on_disk(home, "analytics.jsonl").is_empty() }
+    back(mut r, desk)
+}
+
+/// A program for the stats that never answers may delay nothing but the stats.
+priv fn hung_stats(mut r: Rig, desk: smallcast.Desk) needs { App } {
+    let hung = std.path.join(r.home, "hung")
+    let before = (std.sys.Fs.read_text(hung) ?? "").lines().len()
+    pick(mut r, desk, "show system stats", "Show System Stats")
+    r.expect(desk, "a program for the stats hangs") { _ => (std.sys.Fs.read_text(hung) ?? "").lines().len() > before }
+    let began = std.sys.Clock.now()
+    tap(ESCAPE)
+    r.expect(desk, "Escape works meanwhile") { p => is_list(p) }
+    typed("red-plan")
+    r.expect(desk, "and so does a file search") { p => marks(p).contains("[Mark.File] red-plan.txt") }
+    let took = (std.sys.Clock.now() - began) / 1_000_000
+    note(mut r, took < 1500, "without waiting for it ($took ms)")
     close(mut r, desk)
 }

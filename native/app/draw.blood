@@ -4,6 +4,7 @@ pub const APP_ICON: f32 = 32.0
 const FILE_ICON: f32 = 22.0
 const ROW_PAD: f32 = 14.0
 const ROW_GAP: f32 = 12.0
+const ARROW_STEP: f32 = 48.0
 const PLAIN: ui.Mods = ui.Mods {}
 const CTRL: ui.Mods = ui.Mods { ctrl: true }
 const CMD: ui.Mods = ui.Mods { cmd: true }
@@ -292,10 +293,23 @@ priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
 priv fn draw_screen(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     v.stack("over", ui.Box { h: .Fill }) { mut v =>
         if p.launcher.view is .Placeholder { name } { draw_question(p, mut v, c, name) }
-        draw_unbuilt(mut v, c, p.launcher.view)
+        if p.launcher.view is .Preferences { look.screen(mut v, "screen", "Preferences", c, Msg.Back) { mut v => look.note(mut v, "unbuilt", "Not built yet", c) } }
         if p.form is .Some(f) { v.scope("item", { move m => Msg.Form(move m) }) { mut v => forms.draw(f, mut v) } }
+        if p.reports.page() is .Some(page) {
+            bind_scroll(p, mut v)
+            v.scope("report", { move m => Msg.Report(move m) }) { mut v => reports.draw(page, mut v, c) }
+        }
         if !p.launcher.error.is_empty() { look.banner(mut v, "trouble", p.launcher.error, c, Msg.CloseError) }
     }
+}
+
+/// Tab goes past what is scrolled out of sight, so these keys bring it into view.
+priv fn bind_scroll(p: Palette, mut v: ui.View<Msg>) {
+    let page = p.size().h * 0.8
+    v.key(.Down, PLAIN, .Scroll(ARROW_STEP))
+    v.key(.Up, PLAIN, .Scroll(-ARROW_STEP))
+    v.key(.PageDown, PLAIN, .Scroll(page))
+    v.key(.PageUp, PLAIN, .Scroll(-page))
 }
 
 priv fn draw_question(p: Palette, mut v: ui.View<Msg>, c: look.Colors, name: str) {
