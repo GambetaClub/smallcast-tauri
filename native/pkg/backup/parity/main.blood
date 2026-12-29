@@ -78,7 +78,7 @@ priv fn churn(root: str, count: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.
         s.update_config { mut c => c.github_repos.push("mine/$n") }?
         s.create_snippet(store.NewSnippet { name: "pr1vate $n", text: "pr1vate $n", sensitive: true })?
         clipboard.record("pr1vate $n")?
-        store.append_events(root, [store.Event { ts: n, session_id: "s", kind: "open", data: .Null }])?
+        store.append_events(root, [store.Event { ts: n, session_id: "s", kind: "execute", data: std.json.Value.parse(r#"{"kind":"clipboard","name":"pr1vate"}"#) ?? .Null }])?
     }
 }
 

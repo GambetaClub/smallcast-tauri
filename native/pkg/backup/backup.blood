@@ -48,7 +48,7 @@ pub fn init(root: str, c: store.BackupConfig) needs { live.Programs, std.sys.Fs 
         let held = store.lock(root)?
         defer std.sys.Fs.close_quiet(move held)
         commit(root, c, .Some("smallcast: initial backup"))?
-        tidy(root, .None)?
+        tidy(root, c, .None)?
     }
     done(git(root, ["push", "--set-upstream", "origin", "HEAD:$branch"])?, "git push")?
 }
@@ -82,7 +82,7 @@ pub fn force_push(root: str, c: store.BackupConfig) needs { live.Programs, std.s
     {
         let held = store.lock(root)?
         defer std.sys.Fs.close_quiet(move held)
-        tidy(root, line_of(root, ["merge-base", tracking(c), "HEAD"])?)?
+        tidy(root, c, line_of(root, ["merge-base", tracking(c), "HEAD"])?)?
     }
     let known = commit_at(root, tracking(c))? ?? ""
     done(git(root, ["push", "--force-with-lease=$branch:$known", "origin", "HEAD:$branch"])?, "git push --force-with-lease")?
@@ -169,7 +169,7 @@ priv fn commit(root: str, c: store.BackupConfig, first: Option<str>)
         }
     }
     drop_stale_locks(root)?
-    separate(root)?
+    separate(root, c)?
     write_gitignore(root, c)?
     done(git(root, ["add", "--all", "."])?, "git add")?
     done(git(root, untracking())?, "git rm")?

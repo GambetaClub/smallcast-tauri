@@ -1083,6 +1083,7 @@ ROUNDS = 500
 
 def saves_during_syncs(base):
     a, b = World(base / "w", BLOOD).two()
+    a.config["include_analytics"] = b.config["include_analytics"] = True
     a.write("config.json", {"active_workspace": "p", "workspaces": [{"id": "p", "name": "P", "color": "c"}], "screenshot_dirs": ["1", "2", "3"], "github_repos": []})
     # So that the store has written every setting once, and b's change is not next to them.
     a.ok("churn", count=1)
@@ -1117,7 +1118,7 @@ def saves_during_syncs(base):
     check([x["text"] for x in a.load("clipboard.json")] == [f"{MARK} {i}" for i in range(ROUNDS - 1, ROUNDS - 201, -1)], "clipboard entries were lost")
     check([x["name"] for x in a.load(HIDDEN)[1:]] == [f"{MARK} {i}" for i in saved], "sensitive snippets were lost")
     check([x["name"] for x in b.load(HIDDEN)] == [f"{MARK} b"], "sensitive snippets travelled")
-    check(len(a.read("analytics.jsonl").splitlines()) == ROUNDS + 1, "events were lost")
+    check([json.loads(line)["ts"] for line in a.read(LOG).splitlines()] == saved and a.read(LOG) == b.read(LOG), "events were lost")
 
 
 def what_is_pushed(base):
@@ -1159,6 +1160,15 @@ def upgraded(m):
     return m
 
 
+LOG = "analytics.jsonl"
+
+
+def event(kind, name, **more):
+    # As the Rust version writes it: the name of a clipboard entry is its text.
+    data = {"duration_ms": 1, "dwell_ms": 2, "error": None, "kind": kind, "kind_filter": None, "name": name, "outcome": "executed", "q": "typed", "result_count": 3, "success": True}
+    return json.dumps({"ts": 1, "session_id": "s", "kind": "execute", "data": data | more}, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
 def old_backup(w):
     # As the Rust version leaves it: everything in one list, and all of it on the remote.
     a = w.machine("a")
@@ -1168,6 +1178,8 @@ def old_backup(w):
     a.write("clipboard.json", items(f"{MARK} clip"))
     a.write("recommender_state.json", {MARK: 1})
     a.write("lock", "")
+    a.write(LOG, event("clipboard", f"{MARK} clip") + event("app", "Notes"))
+    a.config["include_analytics"] = True
     a.ok("init")
     return a
 
@@ -1183,6 +1195,7 @@ def shared(w):
 def is_private_only_here(a):
     w = a.world
     check(MARK not in w.show(SNIPPETS) and not [n for n in w.names() if PRIVATE.fullmatch(n)], f"still in the newest commit: {w.names()} {w.show(SNIPPETS)}")
+    check(MARK not in w.show(LOG) and MARK not in a.read(LOG), "still in the usage log")
     check(MARK in a.read("clipboard.json") and not any(x.get("sensitive") for x in a.load(SNIPPETS)), "not separated")
 
 
@@ -1215,6 +1228,8 @@ def old_app_changed_it_meanwhile(base):
         b.write(SNIPPETS, theirs)
         b.write("clipboard.json", items(f"{MARK} b", f"{MARK} clip"))
         b.write("recommender_state.json", {MARK: 2})
+        b.config["include_analytics"] = True
+        b.write(LOG, b.read(LOG) + event("clipboard", f"{MARK} from b") + event("app", "from b"))
         b.ok("sync")
         upgraded(a)
         a.write("clipboard.json", items(f"{MARK} a", f"{MARK} clip"))
@@ -1235,6 +1250,7 @@ def old_app_changed_it_meanwhile(base):
         a.ok("sync")
         is_private_only_here(a)
         check("s4" in dict(listed(a)), "what the Rust version pushed is lost")
+        check(a.read(LOG).count("Clipboard entry") == 2 and "from b" in a.read(LOG), a.read(LOG))
 
 
 def old_app_left_commits_behind(base):
@@ -1245,6 +1261,7 @@ def old_app_left_commits_behind(base):
         for n in range(2):
             a.write("clipboard.json", items(f"{MARK} later {n}"))
             a.write(SNIPPETS, [*a.load(SNIPPETS), snippet(f"n{n}"), secret(f"later{n}")])
+            a.write(LOG, a.read(LOG) + event("clipboard", f"{MARK} later {n}"))
             a.fails("sync")
         (w.base / "away").rename(w.remote)
         upgraded(a)
@@ -1350,6 +1367,32 @@ def damaged_snippets(base):
     a.fails("sync", "snippets.json is damaged")
     check(a.everything() == before, "changed")
     a.ok("force")
+
+
+def old_usage_log(base):
+    kept = event("app", "clipboard").encode() + b"\xff not UTF-8\n" + event("clipboard", "Clipboard entry").encode() + event("command", "x", q="clipboard").replace(",", ", ").encode()
+    lost = (event("clipboard", f"{MARK} text \u65e5\u672c") + event("clipboard", f"{MARK} failed", success=False, later=[1])).encode()
+    cut = event("clipboard", f"{MARK} cut off")[:-90].encode()
+    cleaned = (event("clipboard", "Clipboard entry") + event("clipboard", "Clipboard entry", success=False, later=[1])).encode()
+    for op in "init", "sync", "force":
+        w = World(base / op, BLOOD)
+        a = w.first()
+        a.config["include_analytics"] = True
+        a.ok("init") if op != "init" else None
+        (a.root / LOG).write_bytes(kept + lost + cut + b"\n" + kept + cut)
+        a.ok(op)
+        want = kept + cleaned + kept
+        check((a.root / LOG).read_bytes() == want == git_bytes("--git-dir", w.remote, "show", f"main:{LOG}"), f"{op}: {(a.root / LOG).read_bytes()}")
+        check(a.ok("status")["dirty_count"] == 0, "not clean")
+
+
+def big_usage_log(base):
+    w = World(base / "w", BLOOD)
+    a = upgraded(old_backup(w))
+    a.write(LOG, event("clipboard", f"{MARK} big") * 80_000)
+    a.ok("sync")
+    is_private_only_here(a)
+    check(a.read(LOG).count("Clipboard entry") == 80_000, "events were lost")
 
 
 HOUR = 3_600_000
@@ -1481,7 +1524,7 @@ def mixed(seed, base):
         for _ in range(r.randint(0, 3)):
             path = m.root / SNIPPETS
             snippets = m.load(SNIPPETS) if path.exists() else []
-            kind = r.choice(["plain", "secret", "clip", "mark", "delete", "change", "theme"])
+            kind = r.choice(["plain", "secret", "clip", "mark", "delete", "change", "theme", "log"])
             ids = [x["id"] for x in (snippets if m is old else json.loads(m.ok("list")))]
             if kind in ("plain", "secret"):
                 snippets.insert(r.randint(0, len(snippets)), (secret if kind == "secret" else snippet)(f"{m.name}{n}{r.randint(0, 999)}"))
@@ -1490,10 +1533,14 @@ def mixed(seed, base):
                 m.write("clipboard.json", items(f"{MARK} {m.name} {n}"))
             elif kind == "theme":
                 m.write(f"themes/{m.name}.json", {"n": n})
+            elif kind == "log":
+                m.write(LOG, (m.read(LOG) if (m.root / LOG).exists() else "") + event("clipboard", f"{MARK} {m.name} {n}"))
             elif m is not old and ids:
                 x = r.choice(ids)
                 m.ok("delete", ask={"id": x}) if kind == "delete" else m.ok("change", ask={"id": x, "text": f"{MARK} {n}", "sensitive": True})
         op = r.choice(["sync", "sync", "sync", "pull", "force"])
+        if m is not old and r.random() < 0.2:
+            m.config["include_analytics"] = not m.config["include_analytics"]
         result = m.run(op)
         if failed(result):
             refused += 1
@@ -1604,6 +1651,7 @@ CASES = [
     branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
     clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder, first_backup_after_upgrade, old_app_changed_it_meanwhile,
     old_app_left_commits_behind, never_seen_branch, marked_later, unmarked, marked_here_changed_there, damaged_snippets,
+    old_usage_log, big_usage_log,
     nothing_to_do_after_a_backup, two_times_never_conflict,
 ]
 if MAC:

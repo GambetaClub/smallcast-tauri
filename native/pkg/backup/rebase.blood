@@ -8,7 +8,7 @@ priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
     // A run cut short can have left it.
     clear_merge(root)?
     let .Some(theirs) = commit_at(root, tracking(c))? else {
-        tidy(root, .None)?
+        tidy(root, c, .None)?
         return
     }
     let shared = line_of(root, ["merge-base", theirs.clone(), "HEAD"])?
@@ -24,18 +24,18 @@ priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
         base = had.clone()
     }
     if base is .Some(b) && b == theirs {
-        tidy(root, base)?
+        tidy(root, c, base)?
         return
     }
     if keep_theirs(root, theirs)? { commit(root, c, .None)? }
     let ours = said(git(root, ["rev-parse", "HEAD"])?, "git rev-parse")?.trim()
     errdefer { clear_merge(root) ?? () }
     done(git(root, ["worktree", "add", "--quiet", "--no-checkout", "--detach", merge_dir(root), ours.clone()])?, "git worktree")?
-    let onto = cleaned(root, theirs, is_replaced)?
+    let onto = cleaned(root, c, theirs, is_replaced)?
     // What both sides leave out must also be missing from what they are compared with, or git sees a conflict.
-    let from = if base is .Some(b) { cleaned(root, b, is_private)? } else { onto.clone() }
+    let from = if base is .Some(b) { cleaned(root, c, b, is_private)? } else { onto.clone() }
     let tip = ours.clone()
-    if from != (base ?? onto.clone()) || is_private_since(root, base)? {
+    if from != (base ?? onto.clone()) || is_private_since(root, c, base)? {
         tip = squashed(root, if base.is_some() { .Some(from.clone()) } else { .None })?
     } else if base == shared {
         // Then git also leaves out a change that both sides made.
