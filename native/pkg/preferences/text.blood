@@ -1,25 +1,12 @@
 namespace preferences
 
-// `std.text.trim` only knows ASCII whitespace; the old app trims all of Unicode's.
-priv fn trim(s: str) -> str {
-    let from = s.len()
-    let to = 0u64
-    for (at, c) in std.text.char_indices(s) {
-        if std.text.is_whitespace(c) || c == 0xfeff { continue }
-        from = std.num.min(from, at)
-        to = at + std.text.decode_char(s, at).len
-    }
-    if to == 0 { return "" }
-    s[from..to].clone()
-}
-
-priv fn folders(s: str) -> Vec<str> { [trim(part) for part in s.split(",") if !trim(part).is_empty()] }
+priv fn folders(s: str) -> Vec<str> { [rank.trim(part).to_owned() for part in s.split(",") if !rank.trim(part).is_empty()] }
 
 priv fn or_main(branch: str) -> str { if branch.is_empty() { "main" } else { branch.clone() } }
 
 /// `owner/repo`, also from a pasted github.com address.
 priv fn repo_name(s: str) -> Option<str> {
-    let name = trim(s)
+    let name = rank.trim(s).to_owned()
     for start in ["https://github.com/", "http://github.com/"] {
         if name.starts_with(start) { name = name[start.len()..].clone() }
     }

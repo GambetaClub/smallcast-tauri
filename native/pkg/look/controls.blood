@@ -78,7 +78,7 @@ pub fn choice<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], chosen: u64, c:
         for i in 0..labels.len() {
             let style = v.style(ui.Style {
                 font: ui.Font.sized(12.0, ui.FACE_REGULAR), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0),
-                color: .Some(if i == chosen { c.ink } else { c.dim }), bg: .Some(if i == chosen { c.fill_4 } else { ui.Color.clear() }),
+                color: .Some(if i == chosen { c.ink } else { c.dim }), bg: .Some(if i == chosen { c.fill_4 } else { ui.Color.clear() }), focus_for: v.scope_id().child(labels[i]),
             })
             v.button_box(labels[i], labels[i], .Hug, .Hug, style, pick(i))
             v.describe(if i == chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")

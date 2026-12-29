@@ -36,7 +36,7 @@ priv fn run_backup(desk: Desk, folder: str, job: BackupJob) needs { Work } fails
             }
             desk.backed_up(.Some(action), .None)
         }
-        .Read { id, config } => desk.reply(.Preferences(.BackupRead { id, status: shown_status(backup.status(folder, config)?) }))
+        .Read { id, config } => desk.reply(.Preferences(.BackupRead { id, status: backup.status(folder, config)? }))
         .Look { config } => if (backup.is_due(config, now_ms()) { => is_behind(backup.status(folder, config)?) }?) {
             backup.sync(folder, config)?
             desk.backed_up(.None, .None)
@@ -45,12 +45,5 @@ priv fn run_backup(desk: Desk, folder: str, job: BackupJob) needs { Work } fails
 }
 
 priv fn is_behind(s: backup.Status) -> bool { s.dirty_count > 0 || s.ahead > 0 }
-
-priv fn shown_status(s: backup.Status) -> preferences.BackupStatus {
-    preferences.BackupStatus {
-        initialized: s.initialized, remote: s.remote.clone(), dirty_count: s.dirty_count, ahead: s.ahead, behind: s.behind
-        last_synced_ms: s.last_synced_ms, last_error: s.last_error.clone()
-    }
-}
 
 priv fn Desk.backed_up(d: Desk, action: Option<preferences.BackupAction>, move failed: Option<str>) { let _ = d.chores.try_send(.BackedUp { action, failed }) }

@@ -188,7 +188,7 @@ priv fn backup(p: Preferences, s: Settings) -> Section {
         let buttons: Vec<Control> = []
         // A connected backup goes on using the address it was connected with until it is connected again.
         if !b.initialized || (b.remote is .Some(at) && at != s.config.backup.remote) {
-            buttons.push(button(if running == .Some(.Connect) { "Connecting…" } else { "Connect" }, .Primary, idle && !trim(p.remote_text.value).is_empty(), .Backup(.Connect)))
+            buttons.push(button(if running == .Some(.Connect) { "Connecting…" } else { "Connect" }, .Primary, idle && !rank.trim(p.remote_text.value).is_empty(), .Backup(.Connect)))
         }
         if b.initialized {
             buttons.push(button(if running == .Some(.Sync) { "Syncing…" } else { "Sync now" }, .Primary, idle, .Backup(.Sync)))
@@ -200,7 +200,7 @@ priv fn backup(p: Preferences, s: Settings) -> Section {
     Section { title: "Backup (Git)", rows }
 }
 
-priv fn BackupStatus.status_row(b: BackupStatus, now_ms: u64) -> Row {
+priv fn backup.Status.status_row(b: backup.Status, now_ms: u64) -> Row {
     let row = Row { title: "Status", trouble: if b.last_error is .Some(e) && !e.is_empty() { "Last error: $e" } else { "" } }
     if !b.initialized {
         row.help = "Not connected. Set the remote above, then Connect."

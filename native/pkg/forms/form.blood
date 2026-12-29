@@ -135,17 +135,6 @@ priv fn Form.go(mut f: Form, stop: Stop, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(f.id_of(stop))
 }
 
-priv fn trimmed(text: str) -> str {
-    let start = text.len()
-    let end: u64 = 0
-    for (at, c) in std.text.char_indices(text) {
-        if std.text.is_whitespace(c) { continue }
-        start = std.num.min(start, at)
-        end = at + std.text.decode_char(text, at).len
-    }
-    if start < end { text[start..end].clone() } else { "" }
-}
-
 priv fn looks_like_url(text: str) -> bool {
     let low = std.text.ascii_lower_str(text)
     low.starts_with("http://") || low.starts_with("https://") || low.starts_with("www.")
@@ -158,10 +147,10 @@ priv fn Form.fail_with(mut f: Form, move why: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Form.missing(f: Form) -> str {
-    if trimmed(f.name.value).is_empty() { return "Name is required" }
+    if rank.trim(f.name.value).is_empty() { return "Name is required" }
     match f.kind {
-        .Snippet => if trimmed(f.text.text()).is_empty() { "Text is required for snippets" } else { "" }
-        .Quicklink => if trimmed(f.url.value).is_empty() { "URL is required for quicklinks" } else { "" }
+        .Snippet => if rank.trim(f.text.text()).is_empty() { "Text is required for snippets" } else { "" }
+        .Quicklink => if rank.trim(f.url.value).is_empty() { "URL is required for quicklinks" } else { "" }
     }
 }
 
@@ -174,7 +163,7 @@ priv fn Form.save(mut f: Form, mut cmds: ui.Cmds<Msg>) {
     }
     f.saving = true
     let name = f.name.value.clone()
-    let keyword = trimmed(f.keyword.value)
+    let keyword = rank.trim(f.keyword.value).to_owned()
     let kept: Option<str> = if keyword.is_empty() { .None } else { .Some(keyword.clone()) }
     let request: Request = match (f.kind, f.editing) {
         (.Snippet, .None) => .SaveSnippet { new: store.NewSnippet { name, text: f.text.text(), keyword: kept, sensitive: f.sensitive } }

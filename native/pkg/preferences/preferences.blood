@@ -22,7 +22,7 @@ pub enum Input {
     ModelCleared,
     ForcePushConfirmed(bool),
     BackupDone,
-    BackupRead { id: u64, status: BackupStatus },
+    BackupRead { id: u64, status: backup.Status },
     FilesChosen(Vec<str>),
     Imported(store.Imported),
     RaycastFound(Option<str>),
@@ -58,16 +58,6 @@ pub enum Field { ScreenshotDirs, NewRepo, BackupRemote, BackupBranch }
 @derive(Copy, Eq)
 pub enum BackupAction { Connect, Sync, Pull, ForcePush }
 
-pub struct BackupStatus {
-    pub initialized: bool,
-    pub remote: Option<str> = Option.None,
-    pub dirty_count: u64 = 0,
-    pub ahead: u64 = 0,
-    pub behind: u64 = 0,
-    pub last_synced_ms: Option<u64> = Option.None,
-    pub last_error: Option<str> = Option.None,
-}
-
 @derive(Copy, Eq)
 priv enum ModelWork { Idle, Training { id: u64 }, Clearing, Rereading { id: u64 } }
 
@@ -98,7 +88,7 @@ pub struct Preferences {
     priv model: Option<ModelStatus> = Option.None,
     priv model_id: u64 = 0,
     priv model_work: ModelWork = ModelWork.Idle,
-    priv backup: Option<BackupStatus> = Option.None,
+    priv backup: Option<backup.Status> = Option.None,
     priv backup_id: u64 = 0,
     priv backup_work: BackupWork = BackupWork.Idle,
     priv raycast: Raycast = Raycast.Looking,
@@ -254,12 +244,12 @@ priv fn Preferences.save_text(mut p: Preferences, field: Field) {
         }
         .NewRepo => {},
         .BackupRemote => {
-            let remote = trim(p.remote_text.value)
+            let remote = rank.trim(p.remote_text.value).to_owned()
             tidy(mut p.remote_text, remote)
             if remote != now.backup.remote { p.change(.BackupRemote(remote)) }
         }
         .BackupBranch => {
-            let branch = or_main(trim(p.branch_text.value))
+            let branch = or_main(rank.trim(p.branch_text.value).to_owned())
             tidy(mut p.branch_text, branch)
             if branch != now.backup.branch { p.change(.BackupBranch(branch)) }
         }

@@ -125,7 +125,7 @@ priv fn Session.answer(s: Session, step: std.json.Value) -> preferences.Input ne
         .ClearModel => .ModelCleared,
         .ConfirmForcePush { .. } => .ForcePushConfirmed(v.as_bool() ?? false),
         .Backup(_) => .BackupDone,
-        .ReadBackup { id } => .BackupRead { id, status: preferences.BackupStatus {
+        .ReadBackup { id } => .BackupRead { id, status: backup.Status {
             initialized: v.get("initialized")?.as_bool() ?? false, remote: v.get("remote")?.as_str(),
             dirty_count: count(v, "dirty_count")?, ahead: count(v, "ahead")?, behind: count(v, "behind")?,
             last_synced_ms: v.get("last_synced_ms")?.as_u64(), last_error: v.get("last_error")?.as_str(),

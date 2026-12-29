@@ -26,6 +26,12 @@ priv fn tab_to(mut r: Rig, desk: smallcast.Desk, stop: forms.Stop, what: str) ne
     r.expect(desk, "Tab goes to $what") { p => p.palette.form is .Some(f) && f.stop == stop }
 }
 
+priv fn is_ringed(p: smallcast.Panel) -> bool {
+    let id = p.scene.focused()
+    let tree = p.scene.slab.v.decl
+    !id.is_none() && tree.style.any { s => tree.styles[s.to_u64()].focus_for == id }
+}
+
 /// Selects a row of the list by its name and opens it with Command E.
 priv fn edit(mut r: Rig, desk: smallcast.Desk, title: str) needs { App } {
     open(mut r, desk)
@@ -109,8 +115,9 @@ priv fn quicklink_forms(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.H
     typed("Quokka site")
     tab_to(mut r, desk, .Url, "the address")
     tab_to(mut r, desk, .OpenIn, "the browser")
+    r.expect(desk, "which is ringed") { p => is_ringed(p) }
     Keys.press(124, 0, 0xF703)
-    r.expect(desk, "the arrow keys choose the browser") { p => p.palette.form is .Some(f) && f.browser() == 1 }
+    r.expect(desk, "the arrow keys choose the browser, and the ring goes along") { p => p.palette.form is .Some(f) && f.browser() == 1 && focused(p) == "Google Chrome" && is_ringed(p) }
     command(ENTER)
     r.expect(desk, "Command Return saves the quicklink") { p => is_list(p) && on_disk(home, QUICKLINKS).contains("https://example.com/quokka") }
     typed("quokka site")
