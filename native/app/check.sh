@@ -41,5 +41,5 @@ hidden() {
 }
 failed=0
 hidden "$home" "$@" || failed=1
-[ $# -gt 0 ] || . check/starts.sh
+[ $# -gt 0 ] || { . check/starts.sh; . check/quits.sh; }
 exit $failed

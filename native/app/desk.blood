@@ -49,6 +49,8 @@ pub struct Desk {
     pub looks: std.sync.Channel<Look>
     pub stats: std.sync.Channel<()>
     pub backups: std.sync.Channel<BackupJob>
+    /// Nothing is ever sent: it closes when the app ends.
+    pub closing: std.sync.Channel<()>
 }
 
 pub fn Desk.new(home: str, host: u64, board: Pasteboard) -> Desk {
@@ -57,7 +59,7 @@ pub fn Desk.new(home: str, host: u64, board: Pasteboard) -> Desk {
         answers: std.sync.Channel.unbounded(), chores: std.sync.Channel.unbounded(), errands: std.sync.Channel.unbounded()
         scripts: std.sync.Channel.unbounded(), screenshots: std.sync.Channel.unbounded(), files: std.sync.Channel.unbounded()
         lists: std.sync.Channel.unbounded(), first_issues: std.sync.Channel.unbounded(), looks: std.sync.Channel.unbounded()
-        stats: std.sync.Channel.unbounded(), backups: std.sync.Channel.unbounded()
+        stats: std.sync.Channel.unbounded(), backups: std.sync.Channel.unbounded(), closing: std.sync.Channel.unbounded()
     }
 }
 
@@ -72,10 +74,11 @@ pub fn Desk.close(d: Desk) {
     d.looks.close()
     d.stats.close()
     d.backups.close()
+    d.closing.close()
 }
 
 pub fn Desk.release(move d: Desk) {
-    let Desk { places, answers, chores, errands, scripts, screenshots, files, lists, first_issues, looks, stats, backups, .. } = move d
+    let Desk { places, answers, chores, errands, scripts, screenshots, files, lists, first_issues, looks, stats, backups, closing, .. } = move d
     let _ = std.sync.Mutex.into_inner(move places)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move chores)
@@ -88,6 +91,7 @@ pub fn Desk.release(move d: Desk) {
     std.sync.Channel.release(move looks)
     std.sync.Channel.release(move stats)
     std.sync.Channel.release(move backups)
+    std.sync.Channel.release(move closing)
 }
 
 pub fn Desk.reply(d: Desk, move answer: Answer) needs { NativeSys } {

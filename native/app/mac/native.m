@@ -45,6 +45,11 @@ int32_t sc_is_light(void) {
 - (void)picked:(NSMenuItem *)item {
     blood_ui_post_event(self.host, MENU_PICKED, 0, item.tag, 0);
 }
+// AppKit's own handler answers "canceled", because ui refuses to terminate and closes later: that stops a log out or a shutdown.
+- (void)quit:(__unused NSAppleEventDescriptor *)event answer:(__unused NSAppleEventDescriptor *)answer {
+    [self.menu cancelTracking];
+    blood_ui_post_event(self.host, MENU_PICKED, 0, MENU_QUIT, 0);
+}
 @end
 
 static Watcher *watcher;
@@ -56,6 +61,7 @@ void sc_prepare_panel(uint64_t host) {
     watcher = [Watcher new];
     watcher.host = host;
     [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:watcher andSelector:@selector(quit:answer:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
 }
 
 static CAMetalLayer *surface(NSView *view) {

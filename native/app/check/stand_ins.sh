@@ -15,6 +15,7 @@ stand_in "$bin/git" <<'EOF'
 case "$*" in
 *user.name=smallcast*)
   case "$*" in *" fetch "*) if [ -e "$HOME/hang" ]; then echo $$ >> "$HOME/hung"; exec sleep 30; fi ;; esac
+  case "$*" in *" add "*) if [ -e "$HOME/hang-add" ]; then echo $$ >> "$HOME/hung"; exec sleep 30; fi ;; esac
   exec git "$@" ;;
 esac
 echo "# branch.head main"

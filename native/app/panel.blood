@@ -421,7 +421,12 @@ pub fn Panel.turn(mut p: Panel, desk: Desk, wait_ms: u64) -> bool needs { Front 
     if p.next_tick() is .Some(at) { wait = std.num.min(wait, at.saturating_sub(now_ms())) }
     let count = p.window.poll_window(wait, mut std.buf.slice_mut<ui.engine.HostEvent>(mut p.events, 0, 32), mut p.scene, ui.OutlineText {})
     for i in 0..count {
-        if !p.handle(desk, p.events.get(i)) { return false }
+        if !p.handle(desk, p.events.get(i)) {
+            // Hiding saves what is still being typed in Preferences.
+            p.hide()
+            p.settle(desk)
+            return false
+        }
         // A key goes to what is drawn, so an event must see what the one before it changed.
         if i + 1 < count { p.render() }
     }

@@ -6,8 +6,11 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall(
 pub fn work(desk: Desk, start: Start) needs { Work, rank.Libm, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     scope {
         let others = fork { serve_all(desk, start.folder) }
-        keep(desk, start)
+        let keeper = fork { keep(desk, start) }
+        while (try desk.closing.recv()).is_ok() {}
+        // First the programs: a backup that hangs can hold the lock that the last save waits for.
         std.tasks.Task.cancel(move others)
+        std.tasks.Task.join_ok(move keeper)
     }
 }
 

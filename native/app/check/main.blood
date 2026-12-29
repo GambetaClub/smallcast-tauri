@@ -109,7 +109,7 @@ pub fn main() -> u8 {
             let workers = fork { smallcast.work(desk, start) }
             rig.panel.begin(desk)
             if start_of is .Some(what) {
-                starts(mut rig, desk, board, what)
+                if what.starts_with("quit ") { quits(mut rig, desk, what[5..what.len()].clone()) } else { starts(mut rig, desk, board, what) }
             } else if measuring {
                 measure(mut rig, desk, board)
                 measure_system(mut rig)

@@ -64,6 +64,24 @@ case "pictures":
     save(words[2], "huge.jpg", .jpeg, picture(last: "white", scale: 180))
     try! Data(base64Encoded: webp)!.write(to: URL(fileURLWithPath: "\(words[2])/one.webp"))
     try! Data("no picture".utf8).write(to: URL(fileURLWithPath: "\(words[2])/broken.png"))
+case "quit":
+    let pid = pid_t(words[2])!
+    guard NSRunningApplication(processIdentifier: pid)?.executableURL?.path.hasSuffix("/build/check") == true else { fatalError("\(pid) is not the check") }
+    let gone = DispatchSemaphore(value: 0)
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+    watch.setEventHandler { gone.signal() }
+    watch.activate()
+    let quit = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication), targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    let began = ProcessInfo.processInfo.systemUptime
+    let silently = NSAppleEventDescriptor.SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))
+    do {
+        let reply = try quit.sendEvent(options: [.waitForReply, .neverInteract, silently], timeout: 5)
+        print("answer", reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0)
+    } catch { print("not answered: \(error)") }
+    let ended = gone.wait(timeout: .now() + 5) == .success
+    let took = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+    print(ended && took < 1000 ? "ended in time" : "still there after \(took) ms")
 case "corners":
     let pixels = FileManager.default.contents(atPath: words[2])!, width = Int(words[3])!, height = Int(words[4])!
     let middles = [(1, 1), (3, 1), (1, 3), (3, 3)].map { (height * $0.1 / 4 * width + width * $0.0 / 4) * 4 }
