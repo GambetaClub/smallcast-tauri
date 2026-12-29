@@ -6,6 +6,7 @@ priv shareable extern service Mac {
     fn release_board() = "ck_release_board"
     fn login() -> i32 = "ck_login"
     fn refuse_login(refuses: i32) = "ck_refuse_login"
+    fn lose_program(gone: i32) = "ck_lose_program"
     fn is_choosing(what: [u8]) -> i32 = "ck_is_choosing"
     fn choose(paths: [u8]) = "ck_choose"
     fn shortcut_taken(key: u32, carbon: u32) -> i32 = "ck_shortcut_taken"

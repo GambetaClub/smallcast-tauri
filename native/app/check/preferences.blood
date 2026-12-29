@@ -116,6 +116,10 @@ priv fn login(mut r: Rig) needs { Mac, smallcast.NativeSys, std.sys.Host } {
     note(mut r, switch_login(home, false) == "" && Mac.login() == 0 && !agent_left(home) && !smallcast.starts_at_login(home), "turning it off ends both")
     old_agent(mut r, home, "smallcast", INSTALLED)
     note(mut r, smallcast.starts_at_login(home), "the old agent alone counts as on")
+    Mac.lose_program(1)
+    note(mut r, !smallcast.starts_at_login(home) && agent_left(home), "an old agent whose program is gone starts nothing and does not count")
+    note(mut r, switch_login(home, false) == "" && !agent_left(home), "but switching still removes it")
+    Mac.lose_program(0)
     for (label, program) in [("smallcast.other", INSTALLED), ("smallcast", "/Applications/smallcast.app.old/run"), ("com.example.tool", "/usr/bin/true")] {
         old_agent(mut r, home, label, program)
         note(mut r, !smallcast.starts_at_login(home) && switch_login(home, false) == "" && agent_left(home), "an agent $label for $program is not ours and stays")

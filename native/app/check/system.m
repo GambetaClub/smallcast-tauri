@@ -16,6 +16,7 @@ static NSEvent *pull;
 static id<NSDraggingSource> source;
 static _Atomic NSInteger logs_in;
 static _Atomic bool refuses_login;
+static _Atomic bool program_is_gone;
 static NSPasteboard *(*general)(id, SEL);
 
 static void stand_in(Class class, SEL name, id block) { method_setImplementation(class_getInstanceMethod(class, name), imp_implementationWithBlock(block)); }
@@ -63,6 +64,9 @@ void ck_guard(void) {
     stand_in(SMAppService.class, @selector(status), ^NSInteger(__unused id self) { return logs_in; });
     stand_in(SMAppService.class, @selector(registerAndReturnError:), ^BOOL(__unused id self, NSError **error) { return set_login(SMAppServiceStatusEnabled, error); });
     stand_in(SMAppService.class, @selector(unregisterAndReturnError:), ^BOOL(__unused id self, NSError **error) { return set_login(SMAppServiceStatusNotRegistered, error); });
+    SEL executable = @selector(isExecutableFileAtPath:);
+    BOOL (*is_executable)(id, SEL, NSString *) = (void *)[NSFileManager instanceMethodForSelector:executable];
+    stand_in(NSFileManager.class, executable, ^BOOL(id self, NSString *path) { return [path hasPrefix:@"/Applications/smallcast.app/"] ? !program_is_gone : is_executable(self, executable, path); });
     method_setImplementation(class_getClassMethod(NSOpenPanel.class, @selector(openPanel)), (IMP)new_chooser);
     stand_in(NSView.class, @selector(beginDraggingSessionWithItems:event:source:), ^id(__unused id self, NSArray *items, NSEvent *event, id from) {
         dragged = items;
@@ -86,6 +90,8 @@ void ck_release_board(void) { [own releaseGlobally]; }
 int32_t ck_login(void) { return (int32_t)logs_in; }
 
 void ck_refuse_login(int32_t refuses) { refuses_login = refuses; }
+
+void ck_lose_program(int32_t gone) { program_is_gone = gone; }
 
 int32_t ck_is_choosing(const uint8_t *bytes, size_t length) {
     @autoreleasepool {

@@ -23,7 +23,7 @@ pub fn set_login_item(on: bool) needs { NativeSys } fails { LoginRefused } {
 priv fn old_agent(home: str) -> str { std.path.join(home, "Library/LaunchAgents/smallcast.plist") }
 
 pub fn starts_at_login(home: str) -> bool needs { NativeSys } {
-    login_item() == .On || NativeSys.starts_old_way(std.bytes.of_str(old_agent(home))) != 0
+    login_item() == .On || NativeSys.old_agent_starts(std.bytes.of_str(old_agent(home))) != 0
 }
 
 /// Afterwards only the login item decides: the old file goes once the login item is as asked.
@@ -32,5 +32,5 @@ pub fn start_at_login(home: str, on: bool) needs { NativeSys, std.sys.Fs } fails
     if login_item() != wanted { set_login_item(on)? }
     if on && login_item() == .NeedsApproval { fail LoginRefused { why: "allow smallcast in System Settings › General › Login Items first" } }
     let agent = old_agent(home)
-    if NativeSys.starts_old_way(std.bytes.of_str(agent)) != 0 { std.sys.Fs.remove(agent)? }
+    if NativeSys.is_old_agent(std.bytes.of_str(agent)) != 0 { std.sys.Fs.remove(agent)? }
 }

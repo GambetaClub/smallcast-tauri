@@ -24,6 +24,7 @@ pub shareable extern service NativeSys {
     fn choose_files(host: u64, event: u64, title: [u8], extension: [u8]) = "sc_choose_files"
     fn login_status() -> i64 = "sc_login_status"
     fn set_login(on: i32, mut why: [u8]) -> i64 = "sc_set_login"
-    fn starts_old_way(agent: [u8]) -> i32 = "sc_starts_old_way"
+    fn is_old_agent(agent: [u8]) -> i32 = "sc_is_old_agent"
+    fn old_agent_starts(agent: [u8]) -> i32 = "sc_old_agent_starts"
     fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
