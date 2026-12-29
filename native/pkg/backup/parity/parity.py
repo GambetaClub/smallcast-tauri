@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import os
@@ -146,7 +147,7 @@ class Machine:
 
     def start(self, op, count=0, env={}, ask={}, **config):
         script = json.dumps({"op": op, "root": str(self.root), "count": count, "config": self.config | config} | ask)
-        self.before = self.program == BLOOD and self.own()
+        self.before = self.program == BLOOD and not self.saving and self.own()
         return subprocess.Popen(
             [self.program, script], env=self.env(**env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, start_new_session=True,
@@ -178,6 +179,18 @@ class Machine:
 
     def git(self, *args, **how):
         return git("-C", self.root, "--git-dir", self.repo, "--work-tree", self.root, *args, env=self.env(), **how)
+
+    def copied(self, base):
+        shutil.copytree(self.world.base, base, symlinks=True)
+        m = copy.copy(self)
+        m.world = copy.copy(self.world)
+        m.world.base, m.world.remote = base, base / "remote.git"
+        m.home = base / self.name
+        m.root = m.home / "smallcast"
+        m.repo = m.root / ".backup-git"
+        m.config = self.config | {"remote": str(m.world.remote)}
+        m.git("remote", "set-url", "origin", m.world.remote)
+        return m
 
     def join(self):
         # The old app has no way to connect a second machine to a remote in use, so this does it by hand.
@@ -1416,33 +1429,34 @@ def two_times_never_conflict(base):
 
 def killed_after_upgrade(when, first, base):
     folder = shim(base)
+    w = World(base / "start", BLOOD)
+    a = old_backup(w)
+    b = w.machine("b")
+    b.program = RUST
+    b.join()
+    b.write(SNIPPETS, [*b.load(SNIPPETS), secret("s3"), snippet("four")])
+    b.write("clipboard.json", items(f"{MARK} b"))
+    b.ok("sync")
+    w.remote.rename(w.base / "away")
+    a.write("clipboard.json", items(f"{MARK} a"))
+    a.fails("sync")
+    (w.base / "away").rename(w.remote)
+    upgraded(a)
     for at in range(first, 200, 4):
-        w = World(base / f"{when}-{at}", BLOOD)
-        a = old_backup(w)
-        b = w.machine("b")
-        b.program = RUST
-        b.join()
-        b.write(SNIPPETS, [*b.load(SNIPPETS), secret("s3"), snippet("four")])
-        b.write("clipboard.json", items(f"{MARK} b"))
-        b.ok("sync")
-        w.remote.rename(w.base / "away")
-        a.write("clipboard.json", items(f"{MARK} a"))
-        a.fails("sync")
-        (w.base / "away").rename(w.remote)
-        upgraded(a)
-        a.before = a.own()
-        if not killed_run(a, folder, "sync", at, when):
+        m = a.copied(base / f"{when}-{at}")
+        m.before = m.own()
+        if not killed_run(m, folder, "sync", at, when):
             break
-        a.kept("killed sync")
-        w.leaks("a killed sync")
-        a.sound()
-        a_minute_later(a)
-        a.ok("sync")
-        a.tidy()
-        is_private_only_here(a)
-        ids = [x for x, _ in listed(a)]
+        m.kept("killed sync")
+        m.world.leaks("a killed sync")
+        m.sound()
+        a_minute_later(m)
+        m.ok("sync")
+        m.tidy()
+        is_private_only_here(m)
+        ids = [x for x, _ in listed(m)]
         check(sorted(ids) == ["four", "one", "s1", "s3", "three", "two"], f"killed {when} git {at}: {ids}")
-        shutil.rmtree(w.base)
+        shutil.rmtree(m.world.base)
     check(at > 40, f"only {at} places to stop at")
 
 
