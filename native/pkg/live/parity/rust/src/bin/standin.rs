@@ -26,6 +26,7 @@ fn main() {
     let call = serde_json::json!({
         "call": std::iter::once(program).chain(args[1..].iter().map(String::as_str)).collect::<Vec<_>>(),
         "pid": process::id(),
+        "path": env::var("PATH").ok(),
         "prompt": env::var("GIT_TERMINAL_PROMPT").ok(),
         "locks": env::var("GIT_OPTIONAL_LOCKS").ok(),
         "protocols": env::var("GIT_ALLOW_PROTOCOL").ok(),

@@ -19,6 +19,8 @@ WORK = Path(tempfile.mkdtemp(prefix="parity-")).resolve()
 BLOOD, RUST, STANDIN = (shutil.copy(program, WORK / name) for program, name in zip(sys.argv[1:4], ["blood", "rust", "standin"]))
 HERE = Path(__file__).resolve().parent
 PROGRAMS = ["ps", "lsof", "docker", "git", "gh", "sysctl", "vm_stat", "df", "pmset", "sw_vers", "hostname", "defaults", "open", "osascript"]
+# Programs are also looked for here, so nothing real in them may be found.
+OUTSIDE = [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
 GRACE = 1.5
 
 
@@ -47,8 +49,11 @@ def only_standins_can_run():
 def jail(argv):
     # A second lock on macOS: the kernel refuses to start anything outside the work folder.
     if sys.platform != "darwin":
+        real = [str(folder / p) for folder in OUTSIDE for p in PROGRAMS if (folder / p).exists()]
+        check(not real, f"nothing here keeps the tests from starting {real}")
         return argv
-    profile = f'(version 1)(allow default)(deny process-exec*)(allow process-exec* (subpath "{WORK}"))'
+    hidden = "".join(f'(deny file-read* (subpath "{folder}"))' for folder in OUTSIDE)
+    profile = f'(version 1)(allow default)(deny process-exec*)(allow process-exec* (subpath "{WORK}")){hidden}'
     return ["/usr/bin/sandbox-exec", "-p", profile, *argv]
 
 
@@ -82,11 +87,12 @@ class Scene:
     def drop(self, program):
         (self.fsearch if program == "fsearch" else self.bin / program).unlink()
 
-    def run(self, program, op, limit=40):
+    def run(self, program, op, limit=40, **path):
         (self.root / "replies.json").write_text(json.dumps(self.replies))
         log = self.root / "log"
         log.unlink(missing_ok=True)
-        env = {"PATH": str(self.bin), "HOME": str(self.home), "STANDIN_SCENE": str(self.root)}
+        env = {"PATH": path.get("path", str(self.bin)), "HOME": str(self.home), "STANDIN_SCENE": str(self.root)}
+        env = {name: value for name, value in env.items() if value is not None}
         if self.iterm:
             env["STANDIN_ITERM"] = "/"
         started = time.monotonic()
@@ -882,6 +888,22 @@ def absurd_numbers(s):
     check(got["mem_used"] == top and got["disk_total"] == top, f"{got}")
 
 
+def short_path(s):
+    """As at login or from Finder: PATH has only the system's folders, and the programs are elsewhere."""
+    s.drop("docker")
+    s.reply(["docker"], '{"ID":"1","Names":"db","Image":"i","Status":"Up","Ports":""}')
+    more = [*map(str, OUTSIDE), *(f"{s.home}/{place}" for place in (".rd/bin", ".docker/bin", ".local/bin"))]
+    system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    for folder in map(Path, more[len(OUTSIDE):]):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "docker").symlink_to(STANDIN)
+        for path, want in (":".join(system), system + more), (None, system + more), ("", system + more), (f"{folder}:/bin:{folder}", [str(folder), "/bin", *(m for m in more if m != str(folder))]):
+            got = s.run(BLOOD, {"op": "docker"}, path=path)
+            check(got and got[0]["name"] == "db", f"docker in {folder} with PATH {path!r}: {got}")
+            check(s.calls[0]["path"] == ":".join(want), f"{path!r} became {s.calls[0]['path']}")
+        (folder / "docker").unlink()
+
+
 def nothing_installed(s):
     for p in PROGRAMS + ["fsearch"]:
         s.drop(p)
@@ -896,7 +918,7 @@ HANGS = [hangs(p, side) for p in OPS for side in (RUST, BLOOD)] + [
 ]
 SPECIAL = [
     big_output, closed_early, cut_names, sealed_volume, locale, empty_query, similar_home, nested_folders, hostile_tty, hostile_targets,
-    every_pane, open_fails, absurd_numbers, nothing_installed, endless_output, closed_output, filter_that_cannot_be_turned_off,
+    every_pane, open_fails, absurd_numbers, nothing_installed, short_path, endless_output, closed_output, filter_that_cannot_be_turned_off,
     hostile_repository,
 ]
 

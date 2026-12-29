@@ -12,6 +12,7 @@ priv const MAX_OUTPUT: u64 = 16 << 20
 priv const READ_SLICE: u64 = 5_000_000
 priv const FIRST_NAP: u64 = 50_000
 priv const AT_ONCE: u64 = 8
+priv const SYSTEM_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 priv struct Output { out: std.bytes.Bytes, err: std.bytes.Bytes }
 
@@ -38,7 +39,7 @@ pub struct Ran { pub exit: std.sys.Exit, pub out: std.bytes.Bytes, pub err: std.
 pub fn perform(steps: Vec<Action>) needs { Programs } fails { Failed } {
     let why = "nothing to run"
     for step in steps {
-        let cmd = command(step.program, step.args)
+        let cmd = command(step.program, step.args, [])
         let ran = run(cmd, within(step.seconds)) catch {
             Failed { why: reason } => {
                 why = reason
@@ -62,11 +63,7 @@ priv fn ask_within(program: str, args: Vec<str>, limit: Limit) -> Ran needs { Pr
 }
 
 priv fn ask_with(settings: Vec<str>, program: str, args: Vec<str>, limit: Limit) -> Ran needs { Programs } fails { Failed } {
-    let cmd = command(program, args)
-    let env = [e.clone() for e in std.sys.inherited_env() if !settings.any { s => e.starts_with(s[0..(s.find("=") ?? 0) + 1]) }]
-    for s in settings { env.push(s.clone()) }
-    cmd.env = .Some(env)
-    run(cmd, limit)?
+    run(command(program, args, settings), limit)?
 }
 
 priv fn output_of(program: str, args: Vec<str>, limit: Limit) -> Option<std.bytes.Bytes> needs { Programs } {
@@ -79,17 +76,36 @@ priv fn lines_of(program: str, args: Vec<str>, limit: Limit) -> Vec<str> needs {
     std.text.from_utf8_lossy(out).lines()
 }
 
-priv fn command(program: str, args: Vec<str>) -> std.sys.Command {
+priv fn command(program: str, args: Vec<str>, settings: Vec<str>) -> std.sys.Command needs { std.sys.ProcSys } {
+    let env = std.sys.inherited_env()
+    let all: Vec<str> = ["PATH=${search_path(value_of(env, "PATH"), value_of(env, "HOME"))}"]
+    all.append_cloned(settings)
+    env.retain { e => !all.any { s => e.starts_with(s[0..(s.find("=") ?? 0) + 1]) } }
+    env.append_move(all)
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
+    cmd.env = .Some(env)
     cmd
+}
+
+priv fn value_of(env: Vec<str>, name: str) -> str {
+    for e in env { if e.starts_with("$name=") { return e[name.len() + 1..e.len()].clone() } }
+    ""
+}
+
+// An app opened at login or from Finder gets only the system's folders, and `gh` and `docker` are never in those.
+priv fn search_path(inherited: str, home: str) -> str {
+    let all = (if inherited.is_empty() { SYSTEM_PATH } else { inherited }).split(":")
+    all.append_move(["/opt/homebrew/bin", "/usr/local/bin"])
+    if !home.is_empty() { all.append_move(["$home/.rd/bin", "$home/.docker/bin", "$home/.local/bin"]) }
+    let out: Vec<str> = []
+    for folder in all { if !folder.is_empty() && !out.contains(folder) { out.push(folder.clone()) } }
+    std.text.join(out, ":")
 }
 
 priv fn run(cmd: std.sys.Command, limit: Limit) -> Ran needs { Programs } fails { Failed } {
     if left(limit) == 0 { fail limit.passed(cmd) }
-    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true,
-    }) catch { e => fail Failed { why: "$e" } }
+    let child = start(cmd) catch { e => fail Failed { why: "$e" } }
     let pid = child.pid()
     let got = Output { out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
     let out_open = true
@@ -116,6 +132,21 @@ priv fn run(cmd: std.sys.Command, limit: Limit) -> Ran needs { Programs } fails 
         .Ok(e) => Ran { exit: e, out: got.out, err: got.err },
         .Err(e) => fail Failed { why: "$e" },
     }
+}
+
+// `spawn_io` looks for a bare name in the PATH of this process, not in the one it gives the child.
+priv fn start(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let found = cmd.clone()
+    let folders: Vec<str> = if cmd.program.contains("/") { [""] } else { value_of(cmd.env ?? [], "PATH").split(":") }
+    for folder in folders {
+        found.program = std.path.join(folder, cmd.program)
+        return std.sys.spawn_io(found, options) catch {
+            std.sys.IoError { kind: .NotFound | .Denied | .NotDir, .. } => { continue }
+            _ => ?,
+        }
+    }
+    fail std.sys.IoError { path: cmd.program.clone(), kind: .NotFound }
 }
 
 priv fn Output.fits(o: Output) -> bool { o.out.len() + o.err.len() <= MAX_OUTPUT }
