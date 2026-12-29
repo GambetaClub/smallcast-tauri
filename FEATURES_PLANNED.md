@@ -1,6 +1,6 @@
 # Planned features — pick up on the other machine
 
-> This is about the old Tauri app. For the app in `native/`, read [CLAUDE.md](CLAUDE.md) and [docs/adr](docs/adr).
+> This is about the old Tauri app, which is no longer in the repository. Its last version is in `desktop/` at commit `9d9e8fd`. For the app in `native/`, read [CLAUDE.md](CLAUDE.md) and [docs/adr](docs/adr).
 
 These are feature asks recorded while shipping phase 1. They are **not yet implemented**. Everything above in `PLAN.md` is still authoritative for the phased roadmap; this file is a scratchpad for the next two things to build.
 

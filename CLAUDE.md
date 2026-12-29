@@ -2,7 +2,7 @@
 
 smallcast is a keyboard launcher for macOS, written in Blood. The app is in `native/`.
 
-`desktop/` is the old Tauri app. It stays only as the reference for the comparison harnesses, until the speed comparison is done. Never install it. It cannot simply be deleted: the harnesses run its code, and `bundle.sh` takes the icons from `desktop/src-tauri/icons`. CI and the release workflow still build only `desktop/`, so a pushed `v*` tag would release the old app.
+The old Tauri app is not in the repository any more, but the comparison harnesses still run its code. `native/old-app.sh` takes it from git, at a fixed commit, and puts it in `desktop/`, which git ignores. Each harness calls it first. Never install the old app, and never commit `desktop/`. The commit has to be in the clone; in a shallow one the script says how to fetch it. There is no CI and no release workflow, so run the checks below yourself.
 
 Words are in `GLOSSARY.md`, decisions in `docs/adr/`. What the app can do is listed once, in `native/pkg/reports/help.blood`, which Show Help draws. Change it in the same commit as the feature. `README.md` is the public page. `PLAN.md` and `FEATURES_PLANNED.md` are about the old app.
 
@@ -11,6 +11,7 @@ Words are in `GLOSSARY.md`, decisions in `docs/adr/`. What the app can do is lis
 | Folder | What it does |
 |---|---|
 | `native/app` | The program: window, drawing, workers, files. `mac/` is the Objective-C, `check/` the app check |
+| `native/old-app.sh` | Brings back the old app's code for the harnesses |
 | `native/pkg/launcher` | Lists, search, keys and actions, without a window |
 | `native/pkg/rank` | Search order, sums, the model that learns |
 | `native/pkg/store` | Every file in the data folder: format, lock, atomic write |
