@@ -13,6 +13,8 @@ pub enum Answer {
     Kept { form: u64, failed: Option<forms.Msg> }
     Report { msg: reports.Msg }
     Config { config: store.Config }
+    /// From now on nothing the user makes or sets is saved.
+    Refusing { why: str }
     Preferences { input: preferences.Input }
 }
 

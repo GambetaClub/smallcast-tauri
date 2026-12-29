@@ -13,7 +13,7 @@ priv fn run(home: str, folder: str) needs { Front, Work, std.sys.Stdio, std.task
     board.watch(host)
     let desk = Desk.new(home, host, board)
     scope {
-        let workers = fork { work(desk, start.folder) }
+        let workers = fork { work(desk, start) }
         panel.begin(desk)
         while panel.turn(desk, IDLE_MS) {}
         desk.close()

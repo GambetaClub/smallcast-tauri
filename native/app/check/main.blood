@@ -106,7 +106,7 @@ pub fn main() -> u8 {
         if start_of is .Some(_) { board.watch(host) } else if !measuring { system_functions(mut rig, board) }
         let desk = smallcast.Desk.new(home, host, board)
         scope {
-            let workers = fork { smallcast.work(desk, start.folder) }
+            let workers = fork { smallcast.work(desk, start) }
             rig.panel.begin(desk)
             if start_of is .Some(what) {
                 starts(mut rig, desk, board, what)

@@ -38,6 +38,13 @@ echo '{"active' > "$new/config.json"
 echo '[{"id' > "$new/clipboard.json"
 run damaged
 check "the damaged files are kept" '[ "$(cat "$new/config.json.damaged-1" "$new/clipboard.json.damaged-1" | tr -d "\n")" = "{\"active[{\"id" ]'
+check "damaged: nothing was saved" '! grep -rq "Not to be saved" "$new"'
+run quiet
+/usr/bin/git init --quiet --bare --initial-branch=main "$old_home/remote.git"
+sed -i '' "s|\"remote\": \"\"|\"remote\": \"$old_home/remote.git\"|" "$new/config.json"
+grep -q remote.git "$new/config.json" || { echo "FAIL  the remote is not in the config"; failed=1; }
+run spoiled
+check "spoiled: nothing was saved" '! grep -rq "Not to be saved" "$new"'
 run quiet
 
 prepare partly

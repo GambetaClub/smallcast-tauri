@@ -292,18 +292,6 @@ priv fn backing_up(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host }
     r.panel.next_backup_ms = 0
     settle(mut r, desk, 500)
     note(mut r, commits(home) == pushed, "and not again before the time is up")
-
-    let good = on_disk(home, "config.json")
-    let config = std.path.join(home, "Library/Application Support/smallcast-blood/config.json")
-    note(mut r, (try std.sys.write_text(config, "{\"active")).is_ok(), "the config is damaged")
-    press(mut r, desk, "Sync now")
-    r.expect(desk, "a backup that cannot note its end says so and ends") { p => p.palette.launcher.error.contains("config.json") && place(p, "Sync now", "").is_some() }
-    note(mut r, (on_disk(home, "config.json") == "{\"active" || on_disk(home, "config.json.damaged-1") == "{\"active"), "the damaged config is kept")
-    note(mut r, (try std.sys.write_text(config, good)).is_ok(), "the config is repaired")
-    press(mut r, desk, "Include quicklinks in search")
-    r.expect(desk, "then settings are saved again") { _ => has(home, "\"show_quicklinks_inline\": false") && has(home, "remote.git") }
-    tap(SPACE)
-    r.expect(desk, "and once more") { _ => has(home, "\"show_quicklinks_inline\": true") }
     escape(mut r, desk)
     close(mut r, desk)
 }

@@ -41,8 +41,8 @@ pub fn Panel.create(start: Start, board: Pasteboard) -> Panel needs { Front, std
     let requests: Vec<launcher.Request> = []
     let now = now_ms()
     let (recents, zoom): (rank.Recents, f64) = if start.folder is .Some(folder) { (load_recents(folder), load_zoom(folder)) } else { (rank.Recents { items: [] }, 1.0) }
-    let palette = Palette { launcher: launcher.Launcher.new(new_session(), move recents, now, mut requests), now, zoom, reports: reports.Reports.new(if start.folder is .Some(folder) { store.events_path(folder) } else { "" }), refusal: if start.folder.is_none() { NO_FOLDER } else { "" } }
-    if !start.notice.is_empty() { palette.wishes.push(.Step(.Notice(start.notice.clone()))) }
+    let palette = Palette { launcher: launcher.Launcher.new(new_session(), move recents, now, mut requests), now, zoom, reports: reports.Reports.new(if start.folder is .Some(folder) { store.events_path(folder) } else { "" }), refusal: if start.folder.is_none() { start.notice.clone() } else { "" } }
+    if start.folder.is_some() && !start.notice.is_empty() { palette.wishes.push(.Step(.Notice(start.notice.clone()))) }
     let p = Panel {
         window: ui.Window.open(look.WIDTH, look.HEIGHT, "smallcast", .Dark, .FloatingPanel { start_hidden: true })
         scene: ui.Scene.open<Msg>(128, look.WIDTH, look.HEIGHT)
@@ -118,8 +118,10 @@ pub fn Panel.render(mut p: Panel) needs { ui.WindowHost, NativeSys } {
 }
 
 priv fn Panel.show(mut p: Panel, desk: Desk, move input: launcher.Input) needs { Front } {
-    let plain = p.palette.launcher.view is .Palette && input is .Opened { clipboard: false, .. }
+    let refusal = p.palette.refusal.clone()
+    let plain = p.palette.launcher.view is .Palette && input is .Opened { clipboard: false, .. } && refusal.is_empty()
     p.step(desk, move input)
+    if !p.shown && !refusal.is_empty() { p.step(desk, .Notice(refusal)) }
     p.settle(desk)
     p.send(.Focus)
     if p.shown { return }
@@ -327,6 +329,13 @@ priv fn Panel.take_answers(mut p: Panel, desk: Desk) needs { Front } {
             .Kept { form, failed } => p.close_form(desk, form, move failed)
             .Report { msg } => p.report(desk, move msg)
             .Config { config } => p.take_config(move config)
+            .Refusing { why } => {
+                p.palette.refusal = why.clone()
+                p.palette.preferences = .None
+                p.config = .None
+                p.preferring = false
+                p.step(desk, .Notice(why))
+            }
             .Preferences { input } => {
                 p.palette.prefer(move input)
                 p.step(desk, .Tick)

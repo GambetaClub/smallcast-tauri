@@ -3,10 +3,10 @@ namespace smallcast
 pub fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns / 1_000_000, 0).to_u64() }
 
 /// Every worker, until the desk closes: what is still to be saved is saved then, and a program that hangs is stopped.
-pub fn work(desk: Desk, folder: Option<str>) needs { Work, rank.Libm, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+pub fn work(desk: Desk, start: Start) needs { Work, rank.Libm, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     scope {
-        let others = fork { serve_all(desk, folder) }
-        keep(desk, folder)
+        let others = fork { serve_all(desk, start.folder) }
+        keep(desk, start)
         std.tasks.Task.cancel(move others)
     }
 }
