@@ -78,6 +78,8 @@ priv fn escape(mut r: Rig, desk: smallcast.Desk) needs { App } {
 
 priv fn has(home: str, part: str) -> bool needs { std.sys.Fs } { on_disk(home, "config.json").contains(part) }
 
+priv fn synced(home: str, part: str) -> bool needs { std.sys.Fs } { on_disk(home, "backup_state.json").contains(part) }
+
 priv fn old_agent(mut r: Rig, home: str, label: str, program: str) needs { std.sys.Host } {
     let folder = std.path.join(home, "Library/LaunchAgents")
     let head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
@@ -249,7 +251,8 @@ priv fn backing_up(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host }
     retype(mut r, desk, "git@github.com:you/smallcast-backup.git", remote)
     press(mut r, desk, "Connect")
     r.expect(desk, "Connect pushes a first commit") { p => place(p, "Sync now", "").is_some() && commits(home) == 1 }
-    note(mut r, has(home, "\"last_synced_ms\": 1") && has(home, "\"last_error\": null"), "and the time is on disk")
+    note(mut r, synced(home, "\"last_synced_ms\": 1") && synced(home, "\"last_error\": null"), "and the time is on disk")
+    note(mut r, has(home, "\"last_synced_ms\": null"), "but not among the settings, which are backed up")
     note(mut r, says(r.panel, "last pushed just now"), "and on the screen")
 
     note(mut r, elsewhere(home, "add purple") == "done", "another machine adds a repository")
@@ -280,14 +283,14 @@ priv fn backing_up(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host }
     r.expect(desk, "it asks again") { p => !p.shown && Mac.is_asking() == 1 }
     note(mut r, Mac.click(std.bytes.of_str("Force push")) == 1, "the button says Force push")
     r.expect(desk, "after yes it is tried, and git's refusal is shown") { p => p.shown && p.palette.launcher.error.contains("git push --force-with-lease") && place(p, "Force push", "").is_some() }
-    r.expect(desk, "also in the status, from the disk") { p => says(p, "Last error: git push") && has(home, "\"last_error\": \"git push") }
+    r.expect(desk, "also in the status, from the disk") { p => says(p, "Last error: git push") && synced(home, "\"last_error\": \"git push") && has(home, "\"last_error\": null") }
     press(mut r, desk, "Pull")
     r.expect(desk, "Pull takes in the new remote") { p => says(p, "Status") && !says(p, "Last error") && place(p, "Pull", "").is_some() }
     note(mut r, elsewhere(home, "long ago") == "done", "the last backup was long ago")
     press(mut r, desk, "Enable git backup")
     r.expect(desk, "the automatic backup is on") { _ => has(home, "\"enabled\": true") }
     r.panel.next_backup_ms = 0
-    r.expect(desk, "now it pushes by itself") { _ => commits(home) > 1 && !has(home, "\"last_synced_ms\": 1000,") }
+    r.expect(desk, "now it pushes by itself") { _ => commits(home) > 1 && !synced(home, "\"last_synced_ms\": 1000,") }
     let pushed = commits(home)
     r.panel.next_backup_ms = 0
     settle(mut r, desk, 500)

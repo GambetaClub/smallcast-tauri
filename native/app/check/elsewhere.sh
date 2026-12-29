@@ -3,7 +3,7 @@
 set -eu
 PATH=/usr/bin:/bin
 what=$1 home=$2
-other=$home/elsewhere config="$home/Library/Application Support/smallcast-blood/config.json"
+other=$home/elsewhere state="$home/Library/Application Support/smallcast-blood/backup_state.json"
 g() { git -c user.name=sam -c user.email=sam@example.com -C "$other" "$@" > /dev/null 2>&1; }
 get() { rm -rf "$other"; git clone --quiet --branch main "$home/remote.git" "$other" 2> /dev/null; }
 case $what in
@@ -16,5 +16,5 @@ count) git --git-dir "$home/remote.git" rev-list --count main ;;
 overwrite)
   get
   g checkout --orphan fresh; g commit --all -m "a new beginning"; g push --force origin fresh:main; echo done ;;
-"long ago") sed -i '' 's/"last_synced_ms": [0-9]*/"last_synced_ms": 1000/' "$config"; echo done ;;
+"long ago") sed -i '' 's/"last_synced_ms": [0-9]*/"last_synced_ms": 1000/' "$state"; grep -q '"last_synced_ms": 1000,' "$state"; echo done ;;
 esac

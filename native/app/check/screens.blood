@@ -14,6 +14,7 @@ priv fn on_disk(home: str, name: str) -> str needs { std.sys.Fs } {
 }
 
 priv const SNIPPETS: str = "workspaces/default/snippets.json"
+priv const PRIVATE_SNIPPETS: str = "workspaces/default/snippets.private.json"
 priv const QUICKLINKS: str = "workspaces/default/quicklinks.json"
 
 priv fn is_list(p: smallcast.Panel) -> bool { p.shown && p.palette.launcher.view is .Palette && p.palette.form.is_none() }
@@ -67,7 +68,8 @@ priv fn snippet_forms(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Hos
     r.expect(desk, "the text is pasted, the switch is on and the keyword typed") { p => p.palette.form is .Some(f) && f.text.text() == "copied for a new snippet, and more" && f.sensitive && f.keyword.value == "gn" }
     command(ENTER)
     r.expect(desk, "Command Return saves it and goes back to the list") { p => is_list(p) }
-    note(mut r, on_disk(home, SNIPPETS).contains("copied for a new snippet, and more") && on_disk(home, SNIPPETS).contains("\"gn\""), "the new snippet is on disk")
+    note(mut r, on_disk(home, PRIVATE_SNIPPETS).contains("copied for a new snippet, and more") && on_disk(home, PRIVATE_SNIPPETS).contains("\"gn\""), "the sensitive snippet is in the private file")
+    note(mut r, on_disk(home, SNIPPETS).contains("Blue reply") && !on_disk(home, SNIPPETS).contains("copied for a new snippet"), "and its text is not among the other snippets")
     typed("quokka")
     r.expect(desk, "and in the list, with its text hidden") { p => title_of(p, 0) == "Quokka note" && !p.palette.shown[0].row.subtitle.contains("copied") }
     close(mut r, desk)
@@ -77,7 +79,7 @@ priv fn snippet_forms(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Hos
     typed("x")
     tap(ESCAPE)
     r.expect(desk, "Escape goes back to the list") { p => is_list(p) }
-    note(mut r, !on_disk(home, SNIPPETS).contains("Quokka notex"), "and saves nothing")
+    note(mut r, !on_disk(home, SNIPPETS).contains("Quokka notex") && !on_disk(home, PRIVATE_SNIPPETS).contains("Quokka notex"), "and saves nothing")
     close(mut r, desk)
 
     edit(mut r, desk, "Quokka note")
