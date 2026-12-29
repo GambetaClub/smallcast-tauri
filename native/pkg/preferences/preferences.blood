@@ -2,6 +2,8 @@ namespace preferences
 
 pub enum Input {
     Open(store.Config),
+    /// The config on disk may have changed, also by a pull of the backup.
+    Reread(store.Config),
     Close,
     Flip(Switch),
     Typed { field: Field, change: ui.FieldChange },
@@ -83,6 +85,8 @@ pub struct Preferences {
     pub now_ms: u64 = 0,
     /// The app takes these after every update.
     pub requests: Vec<Request> = [],
+    /// Where the app keeps its data, as the user reads it.
+    priv folder: str,
     priv saved: Settings,
     priv waiting: Vec<Waiting> = [],
     priv last_id: u64 = 0,
@@ -102,8 +106,8 @@ pub struct Preferences {
     priv imported: str = "",
 }
 
-pub fn Preferences.new(config: store.Config) -> Preferences {
-    Preferences { saved: Settings { config: config.clone(), login: false } }
+pub fn Preferences.new(config: store.Config, folder: str) -> Preferences {
+    Preferences { folder: folder.clone(), saved: Settings { config: config.clone(), login: false } }
 }
 
 pub fn Preferences.update(mut p: Preferences, move input: Input) {
@@ -112,6 +116,7 @@ pub fn Preferences.update(mut p: Preferences, move input: Input) {
     if p.editing is .Some(field) && input.leaves(field) { p.save_text(field) }
     match move input {
         .Open(config) => p.open(move config),
+        .Reread(config) => p.reread(move config),
         .Close => p.requests.push(.Close),
         .Flip(switch) => p.change(.Flip { switch, on: !is_on(shown(p), switch) }),
         .Typed { field, change } => p.type_in(field, change),
@@ -204,13 +209,9 @@ priv fn Preferences.next_id(mut p: Preferences) -> u64 {
 }
 
 priv fn Preferences.open(mut p: Preferences, move config: store.Config) {
-    p.saved.config = config
-    let now = shown(p)
-    p.dirs_text.set(std.text.join(now.config.screenshot_dirs, ", "))
-    p.new_repo.set("")
-    p.remote_text.set(now.config.backup.remote)
-    p.branch_text.set(now.config.backup.branch)
     p.editing = .None
+    p.new_repo.set("")
+    p.reread(move config)
     p.raycast = .Looking
     p.imported = ""
     p.backup = .None
@@ -218,8 +219,16 @@ priv fn Preferences.open(mut p: Preferences, move config: store.Config) {
     p.requests.push(.ReadBackup { id: read })
     p.requests.push(.FindRaycast)
     let id = p.next_id()
-    p.waiting.push(Waiting { id, change: .Flip { switch: .Login, on: now.login } })
+    p.waiting.push(Waiting { id, change: .Flip { switch: .Login, on: shown(p).login } })
     p.requests.push(.ReadLogin { id })
+}
+
+priv fn Preferences.reread(mut p: Preferences, move config: store.Config) {
+    p.saved.config = config
+    let now = shown(p).config
+    if p.editing != .Some(.ScreenshotDirs) { tidy(mut p.dirs_text, std.text.join(now.screenshot_dirs, ", ")) }
+    if p.editing != .Some(.BackupRemote) { tidy(mut p.remote_text, now.backup.remote) }
+    if p.editing != .Some(.BackupBranch) { tidy(mut p.branch_text, now.backup.branch) }
 }
 
 priv fn tidy(mut f: ui.TextField, text: str) { if f.value != text { f.set(text) } }

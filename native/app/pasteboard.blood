@@ -4,6 +4,7 @@ pub const COPIED: u32 = 0x5005
 pub const READ: u32 = 0x5009
 const COPIES: u32 = 0
 const READS: u32 = 1
+const CHOICES: u32 = 2
 
 // The empty name is the user's own clipboard; the checks use others.
 pub struct Pasteboard { pub name: str = "" }

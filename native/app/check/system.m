@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <crt_externs.h>
 #import <dlfcn.h>
 #import <libproc.h>
@@ -13,12 +14,40 @@ static NSPasteboard *own;
 static NSArray<NSDraggingItem *> *dragged;
 static NSEvent *pull;
 static id<NSDraggingSource> source;
-static int asked_login = -1;
+static _Atomic NSInteger logs_in;
+static _Atomic bool refuses_login;
 static NSPasteboard *(*general)(id, SEL);
 
 static void stand_in(Class class, SEL name, id block) { method_setImplementation(class_getInstanceMethod(class, name), imp_implementationWithBlock(block)); }
 
 static void nothing(void) {}
+
+static BOOL set_login(NSInteger to, NSError **error) {
+    if (refuses_login) {
+        *error = [NSError errorWithDomain:@"check" code:1 userInfo:@{ NSLocalizedDescriptionKey : @"Not allowed – ask someone" }];
+        return NO;
+    }
+    logs_in = to;
+    return YES;
+}
+
+@interface Chooser : NSObject
+@property(copy) NSString *message;
+@property BOOL allowsMultipleSelection;
+@property(copy) NSArray<UTType *> *allowedContentTypes;
+@property NSInteger level;
+@property NSWindowCollectionBehavior collectionBehavior;
+@property(copy) NSArray<NSURL *> *URLs;
+@property(copy) void (^answer)(NSModalResponse);
+@end
+
+static Chooser *chooser;
+
+@implementation Chooser
+- (void)beginWithCompletionHandler:(void (^)(NSModalResponse))answer { self.answer = answer; }
+@end
+
+static Chooser *new_chooser(__unused id self, __unused SEL name) { return chooser = [Chooser new]; }
 
 // AppKit asks for it itself at every key, without reading it.
 static NSPasteboard *guarded_general(id self, SEL name) {
@@ -31,15 +60,10 @@ static NSPasteboard *guarded_general(id self, SEL name) {
 // Nothing in a check may reach the user's clipboard, login items, screen or mouse, not even by mistake.
 void ck_guard(void) {
     general = (void *)method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)), (IMP)guarded_general);
-    stand_in(SMAppService.class, @selector(registerAndReturnError:), ^BOOL(__unused id self, __unused NSError **error) {
-        asked_login = 1;
-        return YES;
-    });
-    stand_in(SMAppService.class, @selector(unregisterAndReturnError:), ^BOOL(__unused id self, NSError **error) {
-        asked_login = 0;
-        *error = [NSError errorWithDomain:@"check" code:1 userInfo:@{ NSLocalizedDescriptionKey : @"Not allowed – ask someone" }];
-        return NO;
-    });
+    stand_in(SMAppService.class, @selector(status), ^NSInteger(__unused id self) { return logs_in; });
+    stand_in(SMAppService.class, @selector(registerAndReturnError:), ^BOOL(__unused id self, NSError **error) { return set_login(SMAppServiceStatusEnabled, error); });
+    stand_in(SMAppService.class, @selector(unregisterAndReturnError:), ^BOOL(__unused id self, NSError **error) { return set_login(SMAppServiceStatusNotRegistered, error); });
+    method_setImplementation(class_getClassMethod(NSOpenPanel.class, @selector(openPanel)), (IMP)new_chooser);
     stand_in(NSView.class, @selector(beginDraggingSessionWithItems:event:source:), ^id(__unused id self, NSArray *items, NSEvent *event, id from) {
         dragged = items;
         pull = event;
@@ -59,7 +83,29 @@ uint64_t ck_board(uint8_t *name, size_t room) {
 
 void ck_release_board(void) { [own releaseGlobally]; }
 
-int32_t ck_login_asked(void) { return asked_login; }
+int32_t ck_login(void) { return (int32_t)logs_in; }
+
+void ck_refuse_login(int32_t refuses) { refuses_login = refuses; }
+
+int32_t ck_is_choosing(const uint8_t *bytes, size_t length) {
+    @autoreleasepool {
+        NSString *what = [NSString stringWithFormat:@"%@|%@", chooser.message, chooser.allowedContentTypes.firstObject.preferredFilenameExtension];
+        return chooser.answer && chooser.allowsMultipleSelection && [what isEqual:[[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding]];
+    }
+}
+
+// One path on each line, none for a cancel.
+void ck_choose(const uint8_t *bytes, size_t length) {
+    @autoreleasepool {
+        NSMutableArray *urls = [NSMutableArray new];
+        for (NSString *path in [[[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"])
+            if (path.length) [urls addObject:[NSURL fileURLWithPath:path]];
+        chooser.URLs = urls;
+        void (^answer)(NSModalResponse) = chooser.answer;
+        chooser.answer = nil;
+        answer(urls.count ? NSModalResponseOK : NSModalResponseCancel);
+    }
+}
 
 int32_t ck_shortcut_taken(uint32_t key, uint32_t carbon) {
     EventHotKeyRef ref = NULL;

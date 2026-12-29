@@ -49,8 +49,10 @@ priv fn snippet_forms(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Hos
     r.expect(desk, "the form opens with the name in focus") { p => filled_in(p, "Quokka note") }
     tab_to(mut r, desk, .Text, "the text")
     command(A)
+    tap(BACKSPACE)
+    r.expect(desk, "Command A and Delete empty the text") { p => p.palette.form is .Some(f) && f.text.text() == "" }
     command(V)
-    settle(mut r, desk, 100)
+    r.expect(desk, "Command V pastes") { p => p.palette.form is .Some(f) && f.text.text() == "copied for a new snippet" }
     typed(", and more")
     tab_to(mut r, desk, .Sensitive, "the switch")
     tap(SPACE)

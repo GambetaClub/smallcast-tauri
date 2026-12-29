@@ -32,7 +32,7 @@ priv fn scores(model: std.json.Value) -> std.json.Value needs { rank.Libm } fail
 }
 
 priv fn replay(steps: std.json.Value) -> std.json.Value needs { rank.Libm } fails { std.NotFound } {
-    let s = Session { p: preferences.Preferences.new(config(steps.at(0)?.get("config")?)?) }
+    let s = Session { p: preferences.Preferences.new(config(steps.at(0)?.get("config")?)?, "~/Library/Application Support/smallcast/") }
     s.p.light = steps.len() % 2 == 1
     s.scene.prefer(.Instant)
     let out: Vec<std.json.Value> = []

@@ -293,7 +293,14 @@ priv fn draw_banners(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
 priv fn draw_screen(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     v.stack("over", ui.Box { h: .Fill }) { mut v =>
         if p.launcher.view is .Placeholder { name } { draw_question(p, mut v, c, name) }
-        if p.launcher.view is .Preferences { look.screen(mut v, "screen", "Preferences", c, Msg.Back) { mut v => look.note(mut v, "unbuilt", "Not built yet", c) } }
+        if p.launcher.view is .Preferences {
+            bind_scroll(p, mut v)
+            if p.preferences is .Some(f) {
+                v.scope("preferences", { move m => Msg.Preferences(move m) }) { mut v => preferences.draw(f, mut v) }
+            } else {
+                look.screen(mut v, "screen", "Preferences", c, Msg.Back) { mut v => look.note(mut v, "refusal", p.refusal, c) }
+            }
+        }
         if p.form is .Some(f) { v.scope("item", { move m => Msg.Form(move m) }) { mut v => forms.draw(f, mut v) } }
         if p.reports.page() is .Some(page) {
             bind_scroll(p, mut v)

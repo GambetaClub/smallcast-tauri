@@ -5,7 +5,7 @@ home=$1 pictures=$2
 data="$home/Library/Application Support/smallcast-blood"
 bin=$3
 mkdir -p "$data/workspaces/default" "$home/.local/bin" "$home/Documents/Blue folder" "$home/Screenshots" "$home/Applications/Blue Thing.app" \
-  "$home/.claude/skills/paint" "$home/project"
+  "$home/.claude/skills/paint" "$home/project" "$home/Greenshots"
 at='"created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z"'
 cat > "$data/config.json" <<EOF
 {"active_workspace":"default","workspaces":[{"id":"default","name":"Default"}],"github_repos":["acme/blue"],"screenshot_dirs":[],"enable_recommendations":true}
@@ -21,6 +21,8 @@ EOF
 echo "blue" > "$home/Documents/blue-plan.txt"
 echo "red" > "$home/Documents/red-plan.txt"
 cp "$pictures/one.png" "$home/Screenshots/shot one.png"
+cp "$pictures/one.png" "$home/Greenshots/green.png"
+/usr/bin/git init --quiet --bare --initial-branch=main "$home/remote.git"
 printf -- '---\nname: paint\ndescription: Paints a wall\n---\nUse a wide brush.\n' > "$home/.claude/skills/paint/SKILL.md"
 
 ln -s "$bin/fsearch" "$home/.local/bin/fsearch"

@@ -37,7 +37,7 @@ sh check/home.sh "$home" "$build/pictures" "$build/bin"
 # Without /usr/bin in PATH the real osascript, open and pmset cannot be reached, whatever goes wrong.
 hidden() {
   its_home=$1; shift
-  "$build/hidden-proof" /usr/bin/env HOME="$its_home" PATH="$build/bin:/bin" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
+  "$build/hidden-proof" /usr/bin/env HOME="$its_home" PATH="$build/bin:/bin" CHECK_OTHER="$build/other" CHECK_FILES="$build/pictures" CHECK_ELSEWHERE="$app/check/elsewhere.sh" DYLD_INSERT_LIBRARIES="$build/hidden.dylib" "$build/check" "$@"
 }
 failed=0
 hidden "$home" "$@" || failed=1

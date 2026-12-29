@@ -10,7 +10,15 @@ stand_in() {
 }
 for name in open osascript; do stand_in "$bin/$name" < /dev/null; done
 echo 'exit 1' | stand_in "$bin/defaults"
-echo 'echo "# branch.head main"' | stand_in "$bin/git"
+# The backup talks to a remote in the same home folder, so it gets the real git.
+stand_in "$bin/git" <<'EOF'
+case "$*" in
+*user.name=smallcast*)
+  case "$*" in *" fetch "*) if [ -e "$HOME/hang" ]; then echo $$ >> "$HOME/hung"; exec sleep 30; fi ;; esac
+  exec git "$@" ;;
+esac
+echo "# branch.head main"
+EOF
 stand_in "$bin/docker" <<'EOF'
 if [ -e "$HOME/hang" ]; then echo $$ >> "$HOME/hung"; exec sleep 30; fi
 echo '{"ID":"c0ffee","Names":"blue-db","Image":"postgres","Status":"Up 2 hours","Ports":"5432"}'

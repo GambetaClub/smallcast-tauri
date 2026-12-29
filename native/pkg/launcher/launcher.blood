@@ -68,7 +68,7 @@ pub struct Launcher {
     priv ranking: u64 = 1
     priv usage: Map<str, f32> = Map.new<str, f32>()
     priv session: Session
-    priv visible: bool = false
+    pub visible: bool = false
     priv moved: bool = false
     priv numbers: u64 = 0
     priv asked: Asked = Asked {}

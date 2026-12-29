@@ -310,8 +310,9 @@ priv fn trouble(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     note(mut r, took < 1500, "without waiting for it ($took ms)")
     close(mut r, desk)
     hung_stats(mut r, desk)
+    hung_backup(mut r, desk)
     enter(mut r, desk, "docker containers", "Show Docker Containers")
-    r.expect(desk, "docker hangs again") { _ => (std.sys.Fs.read_text(hung) ?? "").lines().len() >= 3 }
+    r.expect(desk, "docker hangs again") { _ => (std.sys.Fs.read_text(hung) ?? "").lines().len() >= 4 }
 }
 
 priv fn afterwards(mut r: Rig, folder: str) needs { std.sys.Host } {

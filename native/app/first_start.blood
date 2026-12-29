@@ -1,5 +1,8 @@
 namespace smallcast
 
+/// Where the data is, inside the home folder.
+pub const DATA: str = "Library/Application Support/smallcast-blood"
+
 /// `folder` is `.None` when the old data could not be copied: nothing may be saved then, or the next start would find own data and not copy.
 pub struct Start { pub folder: Option<str>, pub notice: str = "" }
 

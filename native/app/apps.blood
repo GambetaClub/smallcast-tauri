@@ -22,11 +22,19 @@ priv fn collect(folder: str, depth: u64, mut found: Vec<Found>) needs { std.sys.
     }
 }
 
+priv fn folders(home: str) -> Vec<str> { ["/Applications", "/System/Applications", std.path.join(home, "Applications")] }
+
+pub fn find_app(home: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    for root in folders(home) {
+        let path = std.path.join(root, file)
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    .None
+}
+
 pub fn installed_apps(home: str) -> Vec<launcher.App> needs { std.sys.Fs } {
     let found: Vec<Found> = []
-    for root in ["/Applications", "/System/Applications", std.path.join(home, "Applications")] {
-        collect(root, 0, mut found)
-    }
+    for root in folders(home) { collect(root, 0, mut found) }
     add(mut found, FINDER, "Finder.app")
     found.sort_by { a, b => a.folded.cmp(b.folded).then(a.app.path.cmp(b.app.path)) }
     let apps: Vec<launcher.App> = []

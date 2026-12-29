@@ -23,6 +23,7 @@ pub enum Msg {
     CloseError
     Form { inner: forms.Msg }
     Report { inner: reports.Msg }
+    Preferences { inner: preferences.Input }
     Scroll { dy: f32 }
     Back
     Zoom { steps: i64 }
@@ -36,6 +37,7 @@ pub enum Wish {
     Form { request: forms.Request }
     Scroll { dy: f32 }
     Report { msg: reports.Msg }
+    Prefer { request: preferences.Request }
 }
 
 pub struct Shown { pub item: launcher.Item, pub row: launcher.Row, pub icon: ui.ImageId, pub kind: ui.ImageId }
@@ -73,6 +75,10 @@ pub struct Palette {
     /// Tells an answer for this form from one for a form that has been closed.
     pub form_number: u64 = 0
     pub reports: reports.Reports
+    /// `.None` until the config is read.
+    pub preferences: Option<preferences.Preferences> = .None
+    /// Why nothing can be saved, if so.
+    pub refusal: str = ""
     mode: Option<launcher.Mode> = .None
     pressed: Option<Press> = .None
     looked: Look = Look {}
@@ -145,6 +151,7 @@ pub fn update(mut p: Palette, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
         }
         .Form { inner } => p.tell_form(move inner, mut cmds)
         .Report { inner } => p.wishes.push(.Report(move inner))
+        .Preferences { inner } => p.prefer(move inner)
         .Scroll { dy } => p.wishes.push(.Scroll(dy))
     }
     cmds
@@ -157,6 +164,13 @@ priv fn Palette.tell_form(mut p: Palette, move msg: forms.Msg, mut cmds: ui.Cmds
     own.drain { move effect => cmds.push(effect.map { move m => Msg.Form(move m) }) }
     for request in move std.mem.take(mut f.requests) { p.wishes.push(.Form(move request)) }
     p.form = .Some(move f)
+}
+
+pub fn Palette.prefer(mut p: Palette, move input: preferences.Input) {
+    let .Some(f) = std.mem.take(mut p.preferences) else { return }
+    f.update(move input)
+    for request in move std.mem.take(mut f.requests) { p.wishes.push(.Prefer(move request)) }
+    p.preferences = .Some(move f)
 }
 
 /// Makes the form when its view opens and drops it when the view closes.
@@ -201,6 +215,11 @@ pub fn Palette.follow(mut p: Palette, kept: Kept) {
         p.footer = p.launcher.mode.footer()
     }
     p.follow_form()
+    if std.mem.take(mut p.preferences) is .Some(f) {
+        f.light = p.light
+        f.now_ms = p.now
+        p.preferences = .Some(move f)
+    }
     let top = p.launcher.selected.to_f32() * ROW_H
     p.scroll_to(if kept != .Scroll { std.num.clamp(p.offset, top + ROW_H - p.list_h(), top) } else { p.offset })
     p.show_rows(kept == .Nothing)

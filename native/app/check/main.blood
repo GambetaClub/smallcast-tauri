@@ -120,6 +120,7 @@ pub fn main() -> u8 {
                 quicklink_forms(mut rig, desk)
                 form_troubles(mut rig, desk)
                 report_screens(mut rig, desk)
+                preferences_screen(mut rig, desk)
                 asking(mut rig, desk)
                 trouble(mut rig, desk)
             }

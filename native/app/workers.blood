@@ -5,13 +5,13 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall(
 /// Every worker, until the desk closes: what is still to be saved is saved then, and a program that hangs is stopped.
 pub fn work(desk: Desk, folder: Option<str>) needs { Work, rank.Libm, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     scope {
-        let others = fork { serve_all(desk) }
+        let others = fork { serve_all(desk, folder) }
         keep(desk, folder)
         std.tasks.Task.cancel(move others)
     }
 }
 
-priv fn serve_all(desk: Desk) needs { Work, std.tasks.Tasks } {
+priv fn serve_all(desk: Desk, folder: Option<str>) needs { Work, std.tasks.Tasks } {
     let _ = all {
         serve(desk, desk.scripts)
         serve(desk, desk.screenshots)
@@ -21,6 +21,7 @@ priv fn serve_all(desk: Desk) needs { Work, std.tasks.Tasks } {
         run_errands(desk)
         load_looks(desk)
         load_stats(desk)
+        if folder is .Some(data) { run_backups(desk, data) }
     }
 }
 
@@ -62,7 +63,29 @@ priv fn run_errands(desk: Desk) needs { Work } {
         match errand {
             .Ask { request } => desk.reply(.Step(answer(desk, request)))
             .Icons { ink, zoom } => desk.reply(.Icons(draw_icons(ink, zoom)))
+            .Prefer { request } => if prefer(desk, request) is .Some(done) { desk.reply(.Preferences(done)) }
         }
+    }
+}
+
+priv fn prefer(desk: Desk, request: preferences.Request) -> Option<preferences.Input> needs { Work } {
+    try {
+        match request {
+            .ReadLogin { id } => return .Some(.LoginRead { id, on: starts_at_login(desk.home) })
+            .StartAtLogin { id, on } => {
+                start_at_login(desk.home, on)?
+                return .Some(.Saved { id, change: .Flip { switch: .Login, on } })
+            }
+            .FindRaycast => return .Some(.RaycastFound(find_app(desk.home, "Raycast.app")))
+            .OpenApp { path } => live.perform([live.open_file(path)?])?
+            _ => ()
+        }
+        .None
+    } catch {
+        LoginRefused { why } => .Some(.Failed { request: request.clone(), why })
+        live.Failed { why } => .Some(.Failed { request: request.clone(), why })
+        live.BadTarget { target } => .Some(.Failed { request: request.clone(), why: "cannot open $target" })
+        std.sys.IoError { kind, path } => .Some(.Failed { request: request.clone(), why: "$path: $kind" })
     }
 }
 

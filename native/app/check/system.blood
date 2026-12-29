@@ -4,7 +4,10 @@ priv shareable extern service Mac {
     fn guard() = "ck_guard"
     fn board(mut name: [u8]) -> u64 = "ck_board"
     fn release_board() = "ck_release_board"
-    fn login_asked() -> i32 = "ck_login_asked"
+    fn login() -> i32 = "ck_login"
+    fn refuse_login(refuses: i32) = "ck_refuse_login"
+    fn is_choosing(what: [u8]) -> i32 = "ck_is_choosing"
+    fn choose(paths: [u8]) = "ck_choose"
     fn shortcut_taken(key: u32, carbon: u32) -> i32 = "ck_shortcut_taken"
     fn v_key(layout: [u8]) -> i32 = "ck_v_key"
     fn is_command_v(down: i32) -> i32 = "ck_is_command_v"
@@ -183,13 +186,6 @@ priv fn asking(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
         note(mut r, Mac.click(std.bytes.of_str(command)) == 1, "the button says $command")
         does(mut r, desk, "clicking it does it", line)
     }
-}
-
-priv fn login(mut r: Rig) needs { Mac, smallcast.NativeSys, std.sys.Stdio } {
-    note(mut r, smallcast.login_item() == .Off, "a program outside a bundle does not start at login")
-    note(mut r, (try smallcast.set_login_item(true)).is_ok() && Mac.login_asked() == 1, "turning it on registers the app")
-    let why = try { smallcast.set_login_item(false)?; "no failure" } catch { smallcast.LoginRefused { why } => why }
-    note(mut r, Mac.login_asked() == 0 && why == "Not allowed – ask someone", "turning it off unregisters it and passes on why macOS refused")
 }
 
 /// What needs no workers. It reads the events itself, so it runs before the panel does.

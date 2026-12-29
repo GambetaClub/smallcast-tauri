@@ -18,7 +18,7 @@ static Question *open_question;
 
 void sc_ask(uint64_t host, uint64_t event, int64_t number, const uint8_t *title, size_t title_length, const uint8_t *detail, size_t detail_length, const uint8_t *yes, size_t yes_length) {
     @autoreleasepool {
-        [open_question.alert.window orderOut:nil];
+        if (open_question) [open_question answered:nil];
         Question *question = open_question = [Question new];
         question.host = host;
         question.event = event;

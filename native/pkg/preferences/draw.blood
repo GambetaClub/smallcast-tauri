@@ -17,7 +17,7 @@ pub fn draw(p: Preferences, mut v: ui.View<Input>) {
             }
         }
         let small = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(c.dim) })
-        v.text("store", "Store: $STORE", small)
+        v.text("store", "Store: ${p.folder}", small)
     }
 }
 

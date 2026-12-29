@@ -25,7 +25,6 @@ priv enum Control {
 
 priv const TITLE: str = "Preferences"
 
-priv const STORE: str = "~/Library/Application Support/smallcast/"
 priv const REMOTE_EXAMPLE: str = "git@github.com:you/smallcast-backup.git"
 priv const FORCE_PUSH: str = "Force-push will OVERWRITE the remote with your local store. Other machines pushing to the same remote may lose data. Continue?"
 priv const FEATURES: [str; 7] = ["bias", "frequency", "recency", "time_of_day", "day_of_week", "same_session", "kind_prior"]
@@ -164,7 +163,7 @@ priv fn backup(p: Preferences, s: Settings) -> Section {
     let rows: Vec<Row> = [
         switch_row(
             s, .Backup, "Enable git backup",
-            "Pushes the contents of $STORE to a git remote you control. Auth piggybacks on whatever lets you git push from terminal — SSH key, gh CLI, credential helper. smallcast never stores tokens.",
+            "Pushes the contents of ${p.folder} to a git remote you control. Auth piggybacks on whatever lets you git push from terminal — SSH key, gh CLI, credential helper. smallcast never stores tokens.",
         ),
         Row {
             title: "Remote URL", help: "e.g. $REMOTE_EXAMPLE. Create an empty repo first; smallcast does the initial push for you.",

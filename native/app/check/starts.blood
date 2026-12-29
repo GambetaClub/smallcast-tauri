@@ -35,6 +35,10 @@ priv fn starts(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard, wh
             r.expect(desk, "$what: it refuses to save and says why") { p => p.palette.form is .Some(f) && f.error.contains("until the data from the old smallcast is copied") && !f.saving }
             tap(ESCAPE)
             r.expect(desk, "$what: Escape goes back") { p => is_list(p) }
+            pick(mut r, desk, "open preferences", "Open Preferences")
+            r.expect(desk, "$what: Preferences says why it can save nothing") { p => says(p, "until the data from the old smallcast is copied") }
+            tap(ESCAPE)
+            r.expect(desk, "$what: Escape goes back from there too") { p => is_list(p) }
         }
     }
     close(mut r, desk)
