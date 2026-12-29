@@ -334,6 +334,19 @@ priv fn pointing(mut r: Rig, desk: smallcast.Desk, board: str) needs { App, std.
     r.expect(desk, "after the drop it hides") { p => !p.shown }
 
     open(mut r, desk)
+    typed("blue")
+    r.expect(desk, "another row than the snippet comes first") { p => p.palette.query.value == "blue" && p.palette.shown.len() > 1 && title_of(p, 0) != "Blue reply" }
+    let (pasted, copied) = (Mac.pastes(), on_board(board))
+    // macOS takes the focus from a hidden panel while a button is down, so these two do not go through it.
+    let _ = smallcast.update(mut r.panel.palette, .Press { x: 200.0, y: 24.0 }, ui.Cmds.new<smallcast.Msg>())
+    typed(" reply")
+    r.expect(desk, "the snippet comes first while the button is down") { p => title_of(p, 0) == "Blue reply" }
+    let _ = smallcast.update(mut r.panel.palette, .Release { y: 24.0 }, ui.Cmds.new<smallcast.Msg>())
+    settle(mut r, desk, 300)
+    note(mut r, Mac.pastes() == pasted && on_board(board) == copied, "the row that came under the pointer does not run")
+    close(mut r, desk)
+
+    open(mut r, desk)
     typed("blue docs")
     r.expect(desk, "the quicklink is found") { p => title_of(p, 0) == "Blue docs" }
     let log = std.path.join(r.home, "ran.log")

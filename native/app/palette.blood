@@ -46,8 +46,7 @@ pub struct Shown { pub item: launcher.Item, pub row: launcher.Row, pub icon: ui.
 @derive(Copy)
 pub struct Picture { pub image: Option<ui.ImageId>, pub w: f32 = 0.0, pub h: f32 = 0.0 }
 
-@derive(Copy)
-priv struct Press { row: u64, x: f32, y: f32 }
+priv struct Press { on: Option<str>, x: f32, y: f32 }
 
 pub struct Palette {
     pub launcher: launcher.Launcher
@@ -95,6 +94,27 @@ pub fn Palette.list_h(p: Palette) -> f32 { p.size().h - 2.0 * look.BORDER - SEAR
 
 priv fn Palette.row_at(p: Palette, y: f32) -> u64 { (std.num.max(y + p.offset, 0.0) / ROW_H).to_u64() }
 
+/// Names what stands at `y`, also after the lists have changed.
+priv fn Palette.thing_at(p: Palette, y: f32) -> Option<str> {
+    let lists = p.launcher.lists
+    .Some(match p.launcher.item(p.row_at(y))? {
+        .Calc => "sum ${p.launcher.query}"
+        .Command { at } => "command ${lists.commands[at].id}"
+        .Snippet { at } => "snippet ${lists.snippets[at].id}"
+        .Quicklink { at } => "quicklink ${lists.quicklinks[at].id}"
+        .App { at } => "app ${lists.apps[at].path}"
+        .Clipboard { at } => "clip ${lists.clipboard[at].id}"
+        .File { at } => "file ${lists.files[at].path}"
+        .Skill { at } => "skill ${lists.skills[at].path}"
+        .Agent { at } => "agent ${lists.agents[at].pid}"
+        .Server { at } => "server ${lists.servers[at].pid} ${lists.servers[at].port}"
+        .Shell { at } => "shell ${lists.containers[at].id}"
+        .Logs { at } => "logs ${lists.containers[at].id}"
+        .PullRequest { at } => "pull request ${lists.pull_requests[at].url}"
+        .Issue { at } => "issue ${lists.issues[at].url}"
+    })
+}
+
 priv fn Palette.scroll_to(mut p: Palette, offset: f32) {
     let most = std.num.max(p.launcher.len().to_f32() * ROW_H - p.list_h(), 0.0)
     p.offset = std.num.clamp(offset, 0.0, most)
@@ -105,7 +125,7 @@ priv fn Palette.step(mut p: Palette, move input: launcher.Input) { p.wishes.push
 priv fn Palette.point(mut p: Palette, x: f32, y: f32) {
     if p.pressed is .Some(press) {
         if std.num.max((x - press.x).abs(), (y - press.y).abs()) < PULL { return }
-        if p.launcher.item(press.row) is .Some(.File { at }) {
+        if p.launcher.item(p.row_at(press.y)) is .Some(.File { at }) && p.thing_at(press.y) == press.on {
             p.wishes.push(.Drag(p.launcher.lists.files[at].path.clone()))
             p.pressed = .None
         }
@@ -129,10 +149,10 @@ pub fn update(mut p: Palette, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
         .Key { key, mods } => p.step(.Key { key, mods })
         .Press { x, y } => {
             if p.launcher.menu.is_some() { p.step(.MenuClosed) }
-            p.pressed = .Some(Press { row: p.row_at(y), x, y })
+            p.pressed = .Some(Press { on: p.thing_at(y), x, y })
         }
         .Move { x, y } => p.point(x, y)
-        .Release { y } => if std.mem.take(mut p.pressed) is .Some(press) && press.row == p.row_at(y) { p.step(.Clicked(press.row)) }
+        .Release { y } => if std.mem.take(mut p.pressed) is .Some(press) && press.on.is_some() && press.on == p.thing_at(y) { p.step(.Clicked(p.row_at(y))) }
         .Menu { x, y, row_y } => {
             p.menu_x = x
             p.menu_y = y
