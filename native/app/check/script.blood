@@ -246,6 +246,45 @@ priv fn lists(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
 
 priv fn ran(home: str, line: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text(std.path.join(home, "ran.log")) ?? "").contains(line) }
 
+/// The hints of the footer that are cut off, run under the preview or are missing though there is room.
+priv fn footer_faults(p: smallcast.Panel) -> Vec<str> {
+    let size = p.palette.size()
+    let end = size.w - (if p.palette.preview.is_some() { smallcast.PREVIEW_W } else { 0.0 })
+    let tree = p.scene.slab.v.decl
+    let faults: Vec<str> = []
+    let left = 0u64
+    let closes = false
+    for i in 0..tree.len() {
+        let name = name_at(p, i)
+        let is_left = p.palette.footer.left.any { h => h.label == name }
+        if !is_left && !(p.palette.footer.right.any { h => h.label == name }) { continue }
+        let .Some(at) = p.scene.rect_of(tree.id[i]) else { continue }
+        if at.y < size.h - look.FOOTER_H { continue }
+        if at.x + at.w > end { faults.push("$name ends at ${at.x + at.w} of $end") }
+        if is_left { left += 1 }
+        if name == "Close" { closes = true }
+    }
+    if !closes { faults.push("Close is missing") }
+    let all = p.palette.footer.left.len()
+    let roomy = p.palette.zoom < (if p.palette.preview.is_some() { 1.05 } else { 1.35 })
+    if roomy && left < all || end > 200.0 && left == 0 { faults.push("only $left of $all on the left") }
+    faults
+}
+
+priv fn footers(mut r: Rig, desk: smallcast.Desk, what: str) needs { App } {
+    let faults: Vec<str> = []
+    for step in 0..7 {
+        let zoom = 1.0 + step.to_f64() / 10.0
+        r.expect(desk, "$what is drawn at zoom $zoom") { p => (p.palette.zoom - zoom).abs() < 0.01 && p.scene.vp() == p.palette.size() }
+        for fault in footer_faults(r.panel) { faults.push("$zoom: $fault") }
+        Keys.press(24, COMMAND, '=')
+    }
+    note(mut r, faults.is_empty(), "the footer of $what fits at every zoom ${std.text.join(faults, "; ")}")
+    Keys.press(29, COMMAND, '0')
+    r.expect(desk, "Command 0 goes back") { p => p.palette.zoom == 1.0 }
+    close(mut r, desk)
+}
+
 priv fn zooming(mut r: Rig, desk: smallcast.Desk) needs { App } {
     let file = std.path.join(r.home, "Library/Application Support/smallcast-blood/zoom.json")
     open(mut r, desk)
@@ -256,7 +295,13 @@ priv fn zooming(mut r: Rig, desk: smallcast.Desk) needs { App } {
     r.expect(desk, "Command - stops at the smallest") { p => p.palette.zoom == 0.75 }
     Keys.press(29, COMMAND, '0')
     r.expect(desk, "Command 0 goes back") { p => p.palette.zoom == 1.0 && p.scene.vp() == p.palette.size() && p.palette.shown.len() == rows }
-    close(mut r, desk)
+    footers(mut r, desk, "the list")
+    enter(mut r, desk, "find screenshots", "Find Screenshots")
+    r.expect(desk, "the screenshots are listed") { p => title_of(p, 0) == "shot one.png" }
+    footers(mut r, desk, "the screenshots")
+    enter(mut r, desk, "search skills", "Search Skills")
+    r.expect(desk, "the skills are listed") { p => title_of(p, 0) == "paint" }
+    footers(mut r, desk, "the skills")
 }
 
 priv fn middle(row: i32) -> i32 { 59 + 48 * row + 24 }

@@ -88,6 +88,9 @@ pub fn Palette.size(p: Palette) -> ui.Size {
     ui.Size { w: (look.WIDTH.to_f64() / p.zoom).round().to_f32(), h: (look.HEIGHT.to_f64() / p.zoom).round().to_f32() }
 }
 
+/// How wide the list and its footer are beside a preview.
+pub fn Palette.list_w(p: Palette) -> f32 { p.size().w - 2.0 * look.BORDER - (if p.preview.is_some() { PREVIEW_W } else { 0.0 }) }
+
 pub fn Palette.list_h(p: Palette) -> f32 { p.size().h - 2.0 * look.BORDER - SEARCH_H - look.FOOTER_H - 2.0 * LIST_GAP }
 
 priv fn Palette.row_at(p: Palette, y: f32) -> u64 { (std.num.max(y + p.offset, 0.0) / ROW_H).to_u64() }

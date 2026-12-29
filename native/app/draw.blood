@@ -54,8 +54,7 @@ priv fn draw_palette(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     bind_keys(p, mut v)
     let outer = look.frame_box(mut v, c)
     v.stack("palette", outer) { mut v =>
-        let list_w = if p.preview.is_some() { p.size().w - 2.0 * look.BORDER - PREVIEW_W } else { p.size().w - 2.0 * look.BORDER }
-        v.col("main", ui.Box { w: .Fixed(list_w), h: .Fill }) { mut v =>
+        v.col("main", ui.Box { w: .Fixed(p.list_w()), h: .Fill }) { mut v =>
             draw_search(p, mut v, c)
             look.rule(mut v, "under search", c)
             if p.launcher.len() > 0 { draw_list(p, mut v, c) } else { draw_empty(p, mut v, c) }
@@ -191,31 +190,37 @@ priv fn draw_footer(p: Palette, mut v: ui.View<Msg>, c: look.Colors) {
     // In a narrow footer the hints fit only when they stand closer together.
     let gap = if p.preview.is_some() || p.size().w < 700.0 { 9.0 } else { 16.0 }
     v.row("footer", ui.Box { h: .Fixed(look.FOOTER_H - 1.0), gap, align: .Center, pad: ui.Insets.xy(ROW_PAD, 0.0) }) { mut v =>
-        draw_hints(mut v, c, p.footer.left)
+        let room = p.list_w() - 2.0 * ROW_PAD
+        for hint in p.footer.right { room -= gap + hint_w(mut v, hint) }
+        for hint in p.footer.left {
+            room -= gap + hint_w(mut v, hint)
+            // What has no room stays away, the last hint first.
+            if room < 0.0 { break }
+            draw_hint(mut v, c, hint)
+        }
         v.spacer("space", .Fill, .Fixed(1.0))
-        draw_hints(mut v, c, p.footer.right)
+        for hint in p.footer.right { draw_hint(mut v, c, hint) }
     }
 }
 
-priv fn draw_hints(mut v: ui.View<Msg>, c: look.Colors, hints: Vec<launcher.Hint>) {
+const HINT_FONT: ui.Font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+
+// Text wraps when its row runs out of room, so each hint gets the width of its one line.
+priv fn hint_w(mut v: ui.View<Msg>, hint: launcher.Hint) -> f32 { v.measure_text(hint.keys, HINT_FONT).ceil() + 12.0 + 4.0 + v.measure_text(hint.label, HINT_FONT).ceil() }
+
+priv fn draw_hint(mut v: ui.View<Msg>, c: look.Colors, hint: launcher.Hint) {
     let ink = look.text_style(mut v, 11.0, ui.FACE_REGULAR, c.dim)
-    let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
-    for hint in hints {
-        // Text wraps when its row runs out of room, so each hint gets the width of its one line.
-        let wide = v.measure_text(hint.keys, font).ceil() + 12.0 + 4.0 + v.measure_text(hint.label, font).ceil()
-        v.row(hint.label, ui.Box { w: .Fixed(wide), gap: 4.0, align: .Center }) { mut v =>
-            look.key_cap(mut v, "keys", hint.keys, c.dim, c.fill_3)
-            v.text_box("what", hint.label, .Hug, .Hug, ink)
-        }
+    v.row(hint.label, ui.Box { w: .Fixed(hint_w(mut v, hint)), gap: 4.0, align: .Center }) { mut v =>
+        look.key_cap(mut v, "keys", hint.keys, c.dim, c.fill_3)
+        v.text_box("what", hint.label, .Hug, .Hug, ink)
     }
 }
 
 priv fn draw_preview(p: Palette, mut v: ui.View<Msg>, c: look.Colors, preview: launcher.Preview) {
-    let left = p.size().w - 2.0 * look.BORDER - PREVIEW_W
     let name = look.text_style(mut v, 13.0, ui.FACE_REGULAR, c.ink)
     let sub = look.text_style(mut v, 11.0, ui.FACE_REGULAR, c.dim)
     let faint = v.style(ui.Style { color: .Some(c.faint), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center) })
-    v.row("beside", ui.Box { h: .Fill, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    v.row("beside", ui.Box { h: .Fill, pad: ui.Insets { left: p.list_w(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(c.line) }) })
         v.col("preview", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(PREVIEW_PAD) }) { mut v =>
             match preview {
