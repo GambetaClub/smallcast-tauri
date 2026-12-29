@@ -15,6 +15,14 @@ priv fn starts(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard, wh
         }
         "partly" => note(mut r, error.starts_with("Not everything came over") && error.contains("snippets.json"), "partly: one notice names what is missing: \"$error\"")
         "quiet" => note(mut r, error.is_empty(), "quiet: no notice again: \"$error\"")
+        "hidden" => {
+            note(mut r, Mac.was_hidden() == 1, "hidden: macOS starts the app hidden")
+            r.expect(desk, "hidden: the shortcut still puts the panel on the screen") { p => p.shown && Keys.on_screen() == 1 }
+            close(mut r, desk)
+            note(mut r, Mac.hide() == 1, "hidden: macOS hides the app later")
+            open(mut r, desk)
+            r.expect(desk, "hidden: the shortcut puts the panel on the screen again") { p => p.shown && Keys.on_screen() == 1 }
+        }
         "damaged" => {
             note(mut r, error.starts_with("config.json could not be read"), "damaged: a notice names the config: \"$error\"")
             enter(mut r, desk, "clipboard history", "Show Clipboard History")
