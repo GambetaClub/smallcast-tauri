@@ -136,6 +136,8 @@ priv fn preferences_screen(mut r: Rig, desk: smallcast.Desk) needs { App, std.sy
 
     press(mut r, desk, "Include snippets in search")
     r.expect(desk, "the setting is on disk") { _ => has(home, "\"show_snippets_inline\": false") }
+    note(mut r, !["Check for updates on launch", "Show Vite ports inline", "Show Docker containers inline"].any { title => says(r.panel, title) }, "no switch is shown that does nothing")
+    note(mut r, ["show_vite_inline", "show_docker_inline", "check_updates_on_launch"].all { field => has(home, "\"$field\": false") }, "and their settings stay on disk")
     escape(mut r, desk)
     typed("quokka")
     r.expect(desk, "and the snippets leave the list at once") { p => p.palette.query.value == "quokka" && find_row(p, "Quokka notebook").is_none() }
@@ -298,8 +300,10 @@ priv fn backing_up(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host }
     r.expect(desk, "a backup that cannot note its end says so and ends") { p => p.palette.launcher.error.contains("config.json") && place(p, "Sync now", "").is_some() }
     note(mut r, (on_disk(home, "config.json") == "{\"active" || on_disk(home, "config.json.damaged-1") == "{\"active"), "the damaged config is kept")
     note(mut r, (try std.sys.write_text(config, good)).is_ok(), "the config is repaired")
-    press(mut r, desk, "Check for updates on launch")
-    r.expect(desk, "then settings are saved again") { _ => has(home, "\"check_updates_on_launch\": false") && has(home, "remote.git") }
+    press(mut r, desk, "Include quicklinks in search")
+    r.expect(desk, "then settings are saved again") { _ => has(home, "\"show_quicklinks_inline\": false") && has(home, "remote.git") }
+    tap(SPACE)
+    r.expect(desk, "and once more") { _ => has(home, "\"show_quicklinks_inline\": true") }
     escape(mut r, desk)
     close(mut r, desk)
 }

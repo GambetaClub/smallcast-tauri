@@ -37,23 +37,23 @@ export const cases = (pool) => {
       name: "a failed save also takes back another switch flipped meanwhile",
       async steps(s) {
         await s.open(false);
-        await s.press("Show Vite ports inline");
-        await s.press("Show Docker containers inline");
-        await answer(s, "set_show_docker_inline", null);
-        await fail(s, "set_show_vite_inline");
+        await s.press("Include snippets in search");
+        await s.press("Include quicklinks in search");
+        await answer(s, "set_show_quicklinks_inline", null);
+        await fail(s, "set_show_snippets_inline");
       },
-      look: isOn("Show Docker containers inline"), old: false, native: true,
+      look: isOn("Include quicklinks in search"), old: false, native: true,
     },
     {
       name: "a switch flipped twice whose saves both fail shows what was never saved",
       async steps(s) {
         await s.open(false);
-        await s.press("Show Vite ports inline");
-        await s.press("Show Vite ports inline");
-        await fail(s, "set_show_vite_inline");
-        await fail(s, "set_show_vite_inline");
+        await s.press("Include snippets in search");
+        await s.press("Include snippets in search");
+        await fail(s, "set_show_snippets_inline");
+        await fail(s, "set_show_snippets_inline");
       },
-      look: isOn("Show Vite ports inline"), old: true, native: false,
+      look: isOn("Include snippets in search"), old: true, native: false,
     },
     {
       name: "a second click on Launch at login repeats the first",
@@ -74,9 +74,9 @@ export const cases = (pool) => {
     },
     {
       name: "every switch is off and dead until the system says whether the app starts at login",
-      config: { ...BASE, show_vite_inline: true },
+      config: { ...BASE, show_snippets_inline: true },
       steps: (s) => s.open(),
-      look: isOn("Show Vite ports inline"), old: false, native: true,
+      look: isOn("Include snippets in search"), old: false, native: true,
     },
     {
       name: "a late answer about starting at login takes back the click made since",

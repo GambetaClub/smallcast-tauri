@@ -31,6 +31,8 @@ export const HELP = {
   "Clear filter / close": "Close",
   "Drops the active filter chip first, then closes the palette.": "Closes the palette.",
   "Newest screenshots first, side preview, ↵ copies path.": "Newest screenshots first, side preview, ↵ copies the image.",
+  "Pings the GitHub Releases endpoint and downloads + installs a newer signed bundle. Auto-runs on launch unless disabled in Preferences.":
+    "Pings the GitHub Releases endpoint and downloads + installs a newer signed bundle.",
 };
 
 export const SPECIAL = [

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { Original, START, advance } from "./original.mjs";
 
 const REPOS = "set_github_repos";
@@ -10,7 +11,15 @@ const trimmed = {
   "Remote URL": (s) => s.trim(),
   Branch: (s) => s.trim() || "main",
 };
-/** The old screen as the native one draws it: the same words in capitals, and a switch ahead of its title. */
+/** Not on the native screen: it finds no updates, and it never lists servers and containers in the main list. */
+const LEFT_OUT = {
+  "Check for updates on launch": "Pings the GitHub Releases endpoint each time smallcast starts. You can also run app.check_updates from the palette anytime.",
+  "Show Vite ports inline": "Running Vite dev servers appear in the main palette list. When off, find them via the Show Vite Ports command.",
+  "Show Docker containers inline":
+    "Running containers appear in the main list with two rows each (shell + logs). When off, reach them via the Show Docker Containers command.",
+};
+
+/** The old screen as the native one draws it: the same words in capitals, a switch ahead of its title, and three rows left out. */
 export function drawn(screen) {
   const out = [];
   for (const [what, name, ...rest] of screen) {
@@ -23,6 +32,10 @@ export function drawn(screen) {
     else if (what === "field") out.push([what, rest[1] || name, rest[0]]);
     else if (what === "button") out.push([what, name, rest[0], rest[1], rest[1] ? rest[2] : ""]);
     else out.splice(out.findLastIndex((t) => t[1] === name), 0, [what, name, ...rest]);
+  }
+  if (out.length) for (const [title, help] of Object.entries(LEFT_OUT)) {
+    const at = out.findIndex((t) => t[0] === "switch" && t[1] === title);
+    assert.deepEqual(out.splice(at, 3).map((t) => t.slice(0, 2)), [["switch", title], ["text", title], ["text", help]]);
   }
   return out;
 }

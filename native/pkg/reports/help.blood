@@ -153,7 +153,7 @@ priv fn help_groups() -> Vec<HelpGroup> {
                 }
                 Feature {
                     name: "Check for Updates", command: "app.check_updates"
-                    description: "Pings the GitHub Releases endpoint and downloads + installs a newer signed bundle. Auto-runs on launch unless disabled in Preferences."
+                    description: "Pings the GitHub Releases endpoint and downloads + installs a newer signed bundle."
                 }
                 Feature {
                     name: "Backup to git"

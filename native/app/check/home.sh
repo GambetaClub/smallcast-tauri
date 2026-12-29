@@ -8,7 +8,8 @@ mkdir -p "$data/workspaces/default" "$home/.local/bin" "$home/Documents/Blue fol
   "$home/.claude/skills/paint" "$home/project" "$home/Greenshots"
 at='"created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z"'
 cat > "$data/config.json" <<EOF
-{"active_workspace":"default","workspaces":[{"id":"default","name":"Default"}],"github_repos":["acme/blue"],"screenshot_dirs":[],"enable_recommendations":true}
+{"active_workspace":"default","workspaces":[{"id":"default","name":"Default"}],"github_repos":["acme/blue"],"screenshot_dirs":[],"enable_recommendations":true,
+"show_vite_inline":false,"show_docker_inline":false,"check_updates_on_launch":false}
 EOF
 cat > "$data/workspaces/default/snippets.json" <<EOF
 [{"id":"s1","name":"Blue reply","keyword":"br","text":"the body of the blue reply",$at},

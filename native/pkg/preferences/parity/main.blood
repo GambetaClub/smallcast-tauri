@@ -144,11 +144,8 @@ priv fn described(r: preferences.Request) -> (str, std.json.Value) {
         .Save { change, .. } => match change {
             .Flip { switch, on } => (match switch {
                 .Login => "",
-                .Updates => "set_check_updates_on_launch",
                 .Snippets => "set_show_snippets_inline",
                 .Quicklinks => "set_show_quicklinks_inline",
-                .Vite => "set_show_vite_inline",
-                .Docker => "set_show_docker_inline",
                 .Recommendations => "set_enable_recommendations",
                 .Backup => "set_backup_enabled",
                 .BackupAnalytics => "set_backup_include_analytics",

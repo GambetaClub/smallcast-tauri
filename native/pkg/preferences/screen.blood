@@ -32,7 +32,7 @@ priv const FEATURES: [str; 7] = ["bias", "frequency", "recency", "time_of_day", 
 priv fn sections(p: Preferences) -> Vec<Section> {
     let s = shown(p)
     [
-        general(s), search(s), plugins(p, s), recommendations(p, s), github(p, s), backup(p, s), imports(p),
+        general(s), search(s), plugins(), recommendations(p, s), github(p, s), backup(p, s), imports(p),
     ]
 }
 
@@ -51,10 +51,6 @@ priv fn general(s: Settings) -> Section {
     Section { title: "General", rows: [
         switch_row(s, .Login, "Launch at login", "Start smallcast automatically when you sign in."),
         Row { title: "Global hotkey", help: "Press ${shortcuts.PALETTE.label} anywhere to toggle the palette. Rebinding lands in a later release." },
-        switch_row(
-            s, .Updates, "Check for updates on launch",
-            "Pings the GitHub Releases endpoint each time smallcast starts. You can also run app.check_updates from the palette anytime.",
-        ),
     ] }
 }
 
@@ -70,16 +66,8 @@ priv fn search(s: Settings) -> Section {
     ] }
 }
 
-priv fn plugins(p: Preferences, s: Settings) -> Section {
+priv fn plugins() -> Section {
     Section { title: "Plugins", rows: [
-        switch_row(
-            s, .Vite, "Show Vite ports inline",
-            "Running Vite dev servers appear in the main palette list. When off, find them via the Show Vite Ports command.",
-        ),
-        switch_row(
-            s, .Docker, "Show Docker containers inline",
-            "Running containers appear in the main list with two rows each (shell + logs). When off, reach them via the Show Docker Containers command.",
-        ),
         Row {
             title: "Screenshot folders",
             help: "Where Find Screenshots looks. Comma-separated absolute paths. macOS default is ~/Desktop; some setups redirect to ~/Pictures/Screenshots via defaults write com.apple.screencapture location.",

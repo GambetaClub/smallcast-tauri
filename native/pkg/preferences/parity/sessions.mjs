@@ -4,8 +4,7 @@ const MODEL = ["recommend_status", "recommend_train", "recommend_clear"];
 const ACTIONS = ["backup_init", "backup_sync", "backup_pull", "backup_force_push"];
 const FEATURES = ["bias", "frequency", "recency", "time_of_day", "day_of_week", "same_session", "kind_prior"];
 const SWITCHES = [
-  "Launch at login", "Check for updates on launch", "Include snippets in search", "Include quicklinks in search", "Show Vite ports inline",
-  "Show Docker containers inline", "Smart palette ranking", "Enable git backup", "Include analytics.jsonl",
+  "Launch at login", "Include snippets in search", "Include quicklinks in search", "Smart palette ranking", "Enable git backup", "Include analytics.jsonl",
 ];
 const DAY = 86_400_000;
 
@@ -131,7 +130,7 @@ export async function play(seed, pool, length) {
       if (!old.find(label) || (label === "Launch at login" && s.pending("enable", "disable").length) || (label === "Smart palette ranking" && !settled())) return;
       if (["Enable git backup", "Include analytics.jsonl"].includes(label) && s.pending("backup_status").length) return;
       await s.press(label);
-      if (d.odds(0.3)) await s.press(d.pick(SWITCHES.slice(1, 6)));
+      if (d.odds(0.3)) await s.press(d.pick(SWITCHES.slice(1, 3)));
     },
     async write() {
       const label = d.pick(Object.keys(words));
