@@ -23,4 +23,4 @@ The Tauri app runs a web page in its own processes. Hidden, it took about 423 MB
 
 - The repository held two apps until the speed comparison was done, at the end of December 2026. Only the native one was installed.
 - `desktop/` is gone since then. The harnesses still compare with the old code: `native/old-app.sh` takes it from git at a fixed commit. The icons that `bundle.sh` uses moved to `native/app/resources`.
-- Themes, switching workspaces, window management and automatic updates did not come along.
+- Custom theme files and the update check did not come along. This fork had already dropped switching workspaces and window management.

@@ -15,6 +15,7 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
+  <a href="#before-and-after">Before and after</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#privacy-and-storage">Privacy</a> ·
   <a href="#credits">Credits</a>
@@ -100,18 +101,47 @@ mv native/app/build/smallcast.app /Applications/
 
 If you used the Tauri version, the first start copies your snippets, links and settings, and leaves the old folder as it is.
 
-## Small and quick
+## Before and after
 
-| | This app | The Tauri version it replaces |
-|---|---|---|
-| App on disk | 6.6 MB | 16.4 MB |
-| Memory while hidden, after use | 71 to 82 MB, 1 process | about 423 MB, 4 processes |
-| Processor time per key | 0.85 ms | 8 to 9 ms |
-| Typing a letter: something changes on the screen | 14 ms | 27 ms |
-| Typing a letter: the final list is on the screen | 27 ms | 59 ms |
-| Opening the panel | 28 ms | 25 ms |
+Until December 2026 smallcast was a [Tauri](https://tauri.app) app: a web page in a window, with a Rust program behind it. It is now one native program written in Blood, with the same panel, shortcuts and data.
+
+**Results**
+
+| | Before (Tauri) | After (Blood) | |
+|---|---|---|---|
+| Processor time per key | 8 to 9 ms | 0.85 ms | about 10 times less |
+| Memory while hidden, after use | about 423 MB, 4 processes | 71 to 82 MB, 1 process | 5 to 6 times less |
+| App on disk | 16.4 MB | 6.6 MB | 2.5 times smaller |
+| Typing a letter: the final list is on the screen | 59 ms | 27 ms | about twice as fast |
+| Typing a letter: something changes on the screen | 27 ms | 14 ms | about twice as fast |
+| Opening the panel | 25 ms | 28 ms | not faster |
+
+The goal was ten times faster, lighter and smaller. Only the processor time got there.
 
 <sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. The times on the screen are middle values of 136 letters and 16 openings for each app, taken back to back. [All results, and how they were measured](docs/speed.md).</sub>
+
+**Stack**
+
+| | Before | After |
+|---|---|---|
+| Languages | Rust, TypeScript, CSS | Blood, and about 500 lines of Objective-C for macOS |
+| Window and drawing | React 19 in a WebKit web view | Blood's `ui` package, with no web view |
+| Between screen and system | Messages from the web page to Rust | Direct calls in one program, with slow work on background workers |
+| Search and ranking | Fuse.js and TypeScript | Blood, with the same order of results |
+| Packages from others | 631 entries in `Cargo.lock` and 182 in `pnpm-lock.yaml`, build tools included | None besides the ones that come with Blood |
+| Build | Vite, pnpm, Cargo and the Tauri command | `blood build`, called by one script |
+| Own code | about 15,700 lines | about 13,900 lines |
+
+**What we did**
+
+1. Rebuilt the app in parts: storage, search, live lists, backup, screens, then the window.
+2. Ran each part next to the old code on the same input until the results matched, for example 600 series of file changes and 200 series of backups with no difference.
+3. Drove the finished app through its screens while hidden: 689 checks, 0 failed.
+4. Made the first start copy the old data once, and only read the old folder.
+5. Kept clipboard text, sensitive snippets and the learned ranking out of the git backup. The old app included them.
+6. Measured both apps, then removed the old one from this repository.
+
+**Left behind:** custom theme files and the update check. [Why Blood, and what was rejected](docs/adr/0001-rewrite-in-blood-beside-the-tauri-app.md).
 
 ## Shortcuts
 
