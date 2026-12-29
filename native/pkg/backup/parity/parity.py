@@ -1395,6 +1395,44 @@ def big_usage_log(base):
     check(a.read(LOG).count("Clipboard entry") == 80_000, "events were lost")
 
 
+def usage_log_left_out_again(base):
+    for op in "sync", "pull", "force", "init":
+        for pushed in True, False:
+            for meanwhile in False, True:
+                # A force push is refused after another machine pushed.
+                if op == "init" and (pushed or meanwhile) or op == "force" and meanwhile:
+                    continue
+                w = World(base / f"{op}-{pushed}-{meanwhile}", BLOOD)
+                a = w.first()
+                if pushed:
+                    a.write(LOG, "one\n")
+                a.ok("init", include_analytics=True)
+                b = w.machine("b", joined=True)
+                w.remote.rename(w.base / "away")
+                for n in range(2):
+                    a.write(LOG, f"one\n{MARK} {n}\n")
+                    a.write("themes/a.json", {"n": n})
+                    a.fails("sync", include_analytics=True)
+                (w.base / "away").rename(w.remote)
+                if op == "init":
+                    w.remote.rename(w.base / "old")
+                    git("init", "--quiet", "--bare", "--initial-branch=main", w.remote)
+                if meanwhile:
+                    b.write("themes/b.json", {})
+                    b.ok("sync", include_analytics=pushed)
+                a.ok(op)
+                a.ok("sync")
+                check((w.show(LOG) == "one\n") if pushed else (LOG not in w.names()), f"{op} {pushed}: {w.names()}")
+                check(a.read(LOG) == f"one\n{MARK} 1\n" and w.show("themes/a.json") == a.read("themes/a.json"), "the log changed, or a theme is lost")
+                check(a.ok("status")["dirty_count"] == a.ok("status")["ahead"] == 0, "not clean")
+                commits = w.commits()
+                a.ok("sync")
+                check(w.commits() == commits, "a second sync made a commit")
+                a.write(LOG, "one\nagain\n")
+                a.ok("sync", include_analytics=True)
+                check(w.show(LOG) == "one\nagain\n", "switched on again")
+
+
 HOUR = 3_600_000
 
 
@@ -1651,7 +1689,7 @@ CASES = [
     branch_names, branch_vanished, remote_vanished, remote_runs_program, private_files, ignored_file_in_the_way, damaged_backup, unfinished_rebase, leftover_locks,
     clock_was_wrong, saves_during_slow_network, what_is_pushed, edited_during_sync, file_becomes_folder, first_backup_after_upgrade, old_app_changed_it_meanwhile,
     old_app_left_commits_behind, never_seen_branch, marked_later, unmarked, marked_here_changed_there, damaged_snippets,
-    old_usage_log, big_usage_log,
+    old_usage_log, big_usage_log, usage_log_left_out_again,
     nothing_to_do_after_a_backup, two_times_never_conflict,
 ]
 if MAC:

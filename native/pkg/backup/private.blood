@@ -39,14 +39,18 @@ priv fn separate(root: str, c: store.BackupConfig) needs { std.sys.Fs } fails { 
 
 // Call with the store's lock held. Commits after `base` that hold something private become one that does not.
 priv fn tidy(root: str, c: store.BackupConfig, base: Option<str>) needs { live.Programs, std.sys.Fs } fails { live.Failed, std.sys.IoError } {
-    if is_private_since(root, c, base)? { done(git(root, ["reset", "--soft", squashed(root, base)?])?, "git reset")? }
+    if is_private_since(root, c, base)? { done(git(root, ["reset", "--soft", squashed(root, c, base)?])?, "git reset")? }
 }
 
-// HEAD itself is clean: `commit` sees to that.
-priv fn squashed(root: str, base: Option<str>) -> str needs { live.Programs } fails { live.Failed } {
+// HEAD itself is clean, `commit` sees to that, but for a log from before it was left out: that stays as it is in `base`.
+priv fn squashed(root: str, c: store.BackupConfig, base: Option<str>) -> str needs { live.Programs } fails { live.Failed } {
     let args: Vec<str> = ["commit-tree", "-m", "smallcast: backup"]
     if base is .Some(b) { args.append_move(["-p", b.clone()]) }
-    args.push("HEAD^{tree}")
+    if !c.include_analytics {
+        let back: Vec<str> = if base is .Some(b) { ["reset", "--quiet", b.clone(), "--", ANALYTICS] } else { ["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ANALYTICS] }
+        done(git(root, back)?, "git ${back[0]}")?
+    }
+    args.push(said(git(root, ["write-tree"])?, "git write-tree")?.trim())
     said(git(root, args)?, "git commit-tree")?.trim()
 }
 
@@ -69,7 +73,7 @@ priv fn is_private_since(root: str, c: store.BackupConfig, base: Option<str>) ->
             continue
         }
         if sides[1] == ANALYTICS {
-            if c.include_analytics && without_clips(root, id)?.is_some() { return true }
+            if !c.include_analytics || without_clips(root, id)?.is_some() { return true }
             continue
         }
         let .Some(blob) = blob_of(sides[1], id) else { return true }

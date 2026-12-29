@@ -36,7 +36,7 @@ priv fn rebase(root: str, c: store.BackupConfig, overwritten_too: bool)
     let from = if base is .Some(b) { cleaned(root, c, b, is_private)? } else { onto.clone() }
     let tip = ours.clone()
     if from != (base ?? onto.clone()) || is_private_since(root, c, base)? {
-        tip = squashed(root, if base.is_some() { .Some(from.clone()) } else { .None })?
+        tip = squashed(root, c, if base.is_some() { .Some(from.clone()) } else { .None })?
     } else if base == shared {
         // Then git also leaves out a change that both sides made.
         from = onto.clone()
