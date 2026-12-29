@@ -29,8 +29,8 @@ GIT = shutil.which("git")
 JOBS = 8
 MARK = "pr1vate"
 # What the Rust version backs up and this one must not. Its data folder in a comparison has none of it, and otherwise the two must agree.
-PRIVATE = re.compile(r"backup_state\.json|clipboard\.json|recommender_state\.json|migration/.*|workspaces/[^/]+/snippets\.private\.json|.*\.damaged-[^/]*|.*\.corrupt")
-IGNORED = b"/backup_state.json\n/clipboard.json\n/recommender_state.json\n/migration\n/workspaces/*/snippets.private.json\n*.damaged-*\n*.corrupt\n"
+PRIVATE = re.compile(r"lock|backup_state\.json|clipboard\.json|recommender_state\.json|migration/.*|workspaces/[^/]+/snippets\.private\.json|.*\.damaged-[^/]*|.*\.corrupt")
+IGNORED = b"/lock\n/backup_state.json\n/clipboard.json\n/recommender_state.json\n/migration\n/workspaces/*/snippets.private.json\n*.damaged-*\n*.corrupt\n"
 THEIR_IGNORES = ["# Managed by smallcast \u2014 do not edit.\n.backup-git/\napps_cache.json\nicons/\n*.tmp\n".encode() + end for end in (b"", b"analytics.jsonl\n")]
 OUR_IGNORES = [text.replace(b"apps_cache", IGNORED + b"apps_cache") for text in THEIR_IGNORES]
 ME = "[user]\nname = smallcast\nemail = smallcast@local\n"
@@ -1122,11 +1122,11 @@ def saves_during_syncs(base):
 
 def what_is_pushed(base):
     private = [
-        "backup_state.json", "clipboard.json", "recommender_state.json", "config.json.corrupt", "config.json.damaged-1", "clipboard.json.damaged-2", "workspaces/p/snippets.json.damaged-1",
+        "lock", "backup_state.json", "clipboard.json", "recommender_state.json", "config.json.corrupt", "config.json.damaged-1", "clipboard.json.damaged-2", "workspaces/p/snippets.json.damaged-1",
         "workspaces/deleted/snippets.private.json", HIDDEN, "migration/report.json", "migration/kept/clipboard.json", "migration/kept/workspaces/p/snippets.json",
     ]
     backed_up = [
-        "config.json", "recents.json", "zoom.json", "instance.lock", "lock", LINKS, "workspaces/deleted/quicklinks.json", "themes/x.json",
+        "config.json", "recents.json", "zoom.json", "instance.lock", LINKS, "workspaces/deleted/quicklinks.json", "themes/x.json",
         "themes/clipboard.json", ".DS_Store",
     ]
     lists = [SNIPPETS, "workspaces/deleted/snippets.json"]
@@ -1167,6 +1167,7 @@ def old_backup(w):
     a.write(SNIPPETS, [snippet("one"), secret("s1"), snippet("two"), secret("s2", deleted=True), snippet("three")])
     a.write("clipboard.json", items(f"{MARK} clip"))
     a.write("recommender_state.json", {MARK: 1})
+    a.write("lock", "")
     a.ok("init")
     return a
 

@@ -2,8 +2,8 @@ namespace backup
 
 // Never in a commit. Git reads each as a path argument, and `.gitignore` gets them too.
 // The model names every snippet that was used, and is trained again from the search log.
-priv const PRIVATE: [str; 7] = [
-    store.SYNCED, "clipboard.json", "recommender_state.json", "migration", "workspaces/*/${store.PRIVATE_SNIPPETS}", "*.damaged-*", "*.corrupt",
+priv const PRIVATE: [str; 8] = [
+    "lock", store.SYNCED, "clipboard.json", "recommender_state.json", "migration", "workspaces/*/${store.PRIVATE_SNIPPETS}", "*.damaged-*", "*.corrupt",
 ]
 priv const SETTINGS_FILE: str = "config.json"
 priv const SNIPPETS: str = "workspaces/*/snippets.json"
