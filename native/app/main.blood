@@ -6,8 +6,8 @@ priv fn run(home: str, folder: str) needs { Front, Work, std.sys.Stdio, std.task
     let start = bring_over(folder, home)
     let board = Pasteboard {}
     let panel = Panel.create(start, board)
-    if !panel.take_shortcut() { std.sys.Stdio.eprintln("smallcast blood: another app holds Control+Option+Space") }
-    if !take_clipboard_shortcut(mut panel.window) { std.sys.Stdio.eprintln("smallcast blood: another app holds Control+Option+V") }
+    if !take_shortcut(mut panel.window, OPEN_SHORTCUT, shortcuts.PALETTE) { std.sys.Stdio.eprintln("smallcast: another app holds ${shortcuts.PALETTE.label}") }
+    if !take_shortcut(mut panel.window, CLIPBOARD_SHORTCUT, shortcuts.CLIPBOARD) { std.sys.Stdio.eprintln("smallcast: another app holds ${shortcuts.CLIPBOARD.label}") }
     NativeSys.add_status_item()
     let host = panel.window.host_handle()
     board.watch(host)
@@ -34,7 +34,7 @@ pub fn main() -> u8 {
         } catch {
             e => {
                 let why = if e.kind is .WouldBlock { "already running" } else { "${e.kind}" }
-                std.sys.Stdio.eprintln("smallcast blood: $folder: $why")
+                std.sys.Stdio.eprintln("smallcast: $folder: $why")
                 1
             }
         }

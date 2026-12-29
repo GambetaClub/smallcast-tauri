@@ -8,7 +8,7 @@ pub fn bring_over(folder: str, home: str) -> Start needs { std.sys.Fs, std.sys.S
     let old = std.path.join(home, "Library/Application Support/smallcast")
     let outcome = try { migrate.copy_once(old, folder, home)? } catch {
         std.sys.IoError { kind, path } => {
-            std.sys.Stdio.eprintln("smallcast blood: could not copy the old data: $path: $kind")
+            std.sys.Stdio.eprintln("smallcast: could not copy the old data: $path: $kind")
             return Start { folder: .None, notice: "Your data from the old smallcast could not be copied: $kind. Nothing is saved until it is. The next start tries again." }
         }
     }

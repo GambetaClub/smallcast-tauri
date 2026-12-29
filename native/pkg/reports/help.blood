@@ -7,16 +7,16 @@ pub struct Feature { pub name: str, pub shortcut: Vec<Keys> = [], pub command: s
 pub enum Keys { Key { label: str }, Text { text: str } }
 
 priv fn help() -> Body {
-    .Help { groups: help_groups(), footer: "smallcast — local-first launcher · ⌘ Space toggles the palette" }
+    .Help { groups: help_groups(), footer: "smallcast — local-first launcher · ${shortcuts.PALETTE.label} toggles the palette" }
 }
 
 priv fn help_groups() -> Vec<HelpGroup> {
     [
         HelpGroup {
-            title: "Palette basics", blurb: "Press ⌘ Space anywhere to open it. Type to fuzzy-search across everything."
+            title: "Palette basics", blurb: "Press ${shortcuts.PALETTE.label} anywhere to open it. Type to fuzzy-search across everything."
             features: [
                 Feature {
-                    name: "Toggle palette", shortcut: [.Key("⌘ Space")]
+                    name: "Toggle palette", shortcut: [.Key(shortcuts.PALETTE.label)]
                     description: "Global hotkey. Hides on blur so it always feels like a launcher."
                 }
                 Feature {
@@ -94,7 +94,7 @@ priv fn help_groups() -> Vec<HelpGroup> {
                     description: "Browse Claude Code SKILL.md files (personal + plugin). Side preview, ↵ copies path, ⌘⇧C copies the whole skill."
                 }
                 Feature {
-                    name: "Show Clipboard History", shortcut: [.Key("⌘⇧V")], command: "show.clipboard"
+                    name: "Show Clipboard History", shortcut: [.Key(shortcuts.CLIPBOARD.label)], command: "show.clipboard"
                     description: "Recent clipboard entries — Enter pastes, ⌘⌫ removes from history."
                 }
             ]

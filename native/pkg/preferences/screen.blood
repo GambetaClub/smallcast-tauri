@@ -51,7 +51,7 @@ priv fn button(label: str, kind: look.ButtonKind, enabled: bool, move press: Inp
 priv fn general(s: Settings) -> Section {
     Section { title: "General", rows: [
         switch_row(s, .Login, "Launch at login", "Start smallcast automatically when you sign in."),
-        Row { title: "Global hotkey", help: "Press ⌘ Space anywhere to toggle the palette. Rebinding lands in a later release." },
+        Row { title: "Global hotkey", help: "Press ${shortcuts.PALETTE.label} anywhere to toggle the palette. Rebinding lands in a later release." },
         switch_row(
             s, .Updates, "Check for updates on launch",
             "Pings the GitHub Releases endpoint each time smallcast starts. You can also run app.check_updates from the palette anytime.",

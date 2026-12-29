@@ -44,9 +44,9 @@ pub fn keep(desk: Desk, data: Option<str>) needs { Files, rank.Libm, NativeSys, 
             .SumUp => desk.reply(.Report(k.sum_up()))
             .ClearLog => desk.reply(.Report(k.clear_log()))
             other => try { k.write(desk, move other)? } catch {
-                store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast blood: $path: $why")
-                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast blood: $path: $kind")
-                std.os.Errno { .. } => std.sys.Stdio.eprintln("smallcast blood: no random number for a new entry")
+                store.Corrupt { path, why } => std.sys.Stdio.eprintln("smallcast: $path: $why")
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("smallcast: $path: $kind")
+                std.os.Errno { .. } => std.sys.Stdio.eprintln("smallcast: no random number for a new entry")
             }
         }
     }

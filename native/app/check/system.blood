@@ -19,7 +19,7 @@ priv shareable extern service Mac {
     fn wakeups() -> u64 = "ck_wakeups"
 }
 
-priv const CONTROL_OPTION: u32 = 0x1800
+priv const ALL_FOUR: u32 = 0x1B00
 priv const SIDE: u32 = 52
 
 priv fn note(mut r: Rig, holds: bool, what: str) needs { std.sys.Stdio } {
@@ -96,8 +96,11 @@ priv fn pasting(mut r: Rig) needs { Mac, ui.WindowHost, std.sys.Clock, std.sys.S
         note(mut r, found == key, "V is key $key on the $layout keyboard (found $found)")
     }
     note(mut r, Mac.is_command_v(1) == 1 && Mac.is_command_v(0) == 1, "macOS reads the keys as Command V, down and up")
-    note(mut r, Mac.shortcut_taken(9, CONTROL_OPTION) == 0, "Control+Option+V is free")
-    note(mut r, smallcast.take_clipboard_shortcut(mut r.panel.window) && Mac.shortcut_taken(9, CONTROL_OPTION) == 1, "the app takes Control+Option+V")
+    note(mut r, Mac.shortcut_taken(F19, ALL_FOUR) == 0, "the clipboard shortcut of the check is free")
+    note(mut r, smallcast.take_shortcut(mut r.panel.window, smallcast.CLIPBOARD_SHORTCUT, chord(F19)) && Mac.shortcut_taken(F19, ALL_FOUR) == 1, "the app takes it with all its modifiers")
+    let (open, clipboard) = (shortcuts.PALETTE, shortcuts.CLIPBOARD)
+    note(mut r, open.key == 49 && open.cmd && !open.shift && !open.ctrl && !open.opt && open.label == "⌘ Space", "Command Space opens the panel")
+    note(mut r, clipboard.key == 9 && clipboard.cmd && clipboard.shift && !clipboard.ctrl && !clipboard.opt && clipboard.label == "⌘⇧V", "Command Shift V opens the clipboard")
     Keys.shortcut(smallcast.CLIPBOARD_SHORTCUT)
     let pressed = next_event(mut r, ui.engine.EV_HOTKEY, 1000)
     note(mut r, pressed is .Some(ev) && ev.a == 2, "it arrives as the clipboard shortcut")

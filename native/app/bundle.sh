@@ -2,7 +2,7 @@
 set -eu
 app=$(cd "$(dirname "$0")" && pwd)
 icons=$app/../../desktop/src-tauri/icons
-bundle="$app/build/smallcast blood.app"
+bundle="$app/build/smallcast.app"
 PATH=$HOME/.blood/bin:$PATH
 cd "$app"
 rm -rf "$bundle"
@@ -16,8 +16,8 @@ cat > "$bundle/Contents/Info.plist" <<'P'
 <dict>
   <key>CFBundleExecutable</key><string>smallcast-blood</string>
   <key>CFBundleIdentifier</key><string>com.smallcast.blood</string>
-  <key>CFBundleName</key><string>smallcast blood</string>
-  <key>CFBundleDisplayName</key><string>smallcast blood</string>
+  <key>CFBundleName</key><string>smallcast</string>
+  <key>CFBundleDisplayName</key><string>smallcast</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>

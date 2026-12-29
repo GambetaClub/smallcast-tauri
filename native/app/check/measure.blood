@@ -7,7 +7,7 @@ priv fn rested(mut r: Rig, desk: smallcast.Desk) needs { App } {
         while r.panel.spare { let _ = r.panel.turn(desk, 50) }
         settle(mut r, desk, 100)
         let began = std.sys.Clock.now()
-        Keys.shortcut(smallcast.SHORTCUT)
+        Keys.shortcut(smallcast.OPEN_SHORTCUT)
         while !r.panel.shown || r.panel.window.has_pending_submit() { let _ = r.panel.turn(desk, 100) }
         opens.push(std.sys.Clock.now() - began)
         settle(mut r, desk, 50)
@@ -62,7 +62,7 @@ priv fn measure(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard) n
     for round in 0..20 {
         if round < 3 { weigh("before open ${round + 1}") }
         let began = std.sys.Clock.now()
-        Keys.shortcut(smallcast.SHORTCUT)
+        Keys.shortcut(smallcast.OPEN_SHORTCUT)
         while !r.panel.shown || r.panel.window.has_pending_submit() { let _ = r.panel.turn(desk, 100) }
         opens.push(std.sys.Clock.now() - began)
         if round < 2 { std.sys.Stdio.eprintln("open ${round + 1}: ${opens[round] / 1000} us") }
@@ -79,7 +79,7 @@ priv fn measure(mut r: Rig, desk: smallcast.Desk, board: smallcast.Pasteboard) n
     opens.sort()
     std.sys.Stdio.eprintln("open to frame: p50 ${percentile(opens, 50)} us, p95 ${percentile(opens, 95)} us, 20 opens")
 
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     while !r.panel.shown { let _ = r.panel.turn(desk, 100) }
     let times: Vec<u64> = Vec.with_capacity(320)
     let work: Vec<u64> = Vec.with_capacity(320)

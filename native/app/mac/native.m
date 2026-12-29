@@ -107,7 +107,7 @@ void sc_add_status_item(void) {
     image.size = NSMakeSize(18, 18);
     image.template = YES;
     button.image = image;
-    button.accessibilityLabel = @"smallcast blood";
+    button.accessibilityLabel = @"smallcast";
     button.target = watcher;
     button.action = @selector(clicked:);
     [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];

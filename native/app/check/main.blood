@@ -35,6 +35,12 @@ priv const NOW: u32 = 2
 priv const CONTROL: u32 = 0x40000
 priv const COMMAND: u32 = 0x100000
 
+priv const F18: u32 = 79
+priv const F19: u32 = 80
+
+/// The user's own shortcuts would let a hidden check answer the user's keys.
+priv fn chord(key: u32) -> shortcuts.Shortcut { shortcuts.Shortcut { key, cmd: true, shift: true, ctrl: true, opt: true, label: "" } }
+
 priv const DOWN: (u32, u32) = (125, 0xF701)
 priv const UP: (u32, u32) = (126, 0xF700)
 priv const ENTER: (u32, u32) = (36, 13)
@@ -89,8 +95,8 @@ pub fn main() -> u8 {
         let board = own_board()
         let start = smallcast.bring_over(folder, home)
         let rig = Rig { panel: smallcast.Panel.create(start, board), home: home.clone() }
-        if !rig.panel.take_shortcut() {
-            std.sys.Stdio.eprintln("FAIL  Control+Option+Space is taken")
+        if !smallcast.take_shortcut(mut rig.panel.window, smallcast.OPEN_SHORTCUT, chord(F18)) {
+            std.sys.Stdio.eprintln("FAIL  the shortcut of the check is taken")
             rig.failed += 1
         }
         let host = rig.panel.window.host_handle()

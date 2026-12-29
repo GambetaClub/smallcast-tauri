@@ -11,6 +11,7 @@ Package {
         Dep { name: "migrate", source: .Path { path: "../pkg/migrate" }, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "rank", source: .Path { path: "../pkg/rank" }, allow_ffi: true }
         Dep { name: "reports", source: .Path { path: "../pkg/reports" }, allow_ffi: true }
+        Dep { name: "shortcuts", source: .Path { path: "../pkg/shortcuts" } }
         Dep { name: "store", source: .Path { path: "../pkg/store" } }
     ]
     ffi: Ffi {

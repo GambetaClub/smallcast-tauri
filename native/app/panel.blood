@@ -7,8 +7,6 @@ const RIGHT_PRESSED: u32 = 0x5008
 const MENU_OPEN: i32 = 1
 const MENU_PREFERENCES: i32 = 3
 const RIGHT_BUTTON: u32 = 0x10000
-pub const SHORTCUT: u32 = 1
-const SPACE_KEY: u32 = 49
 const TO_THE_END: f32 = 100000.0
 const REST_MS: u64 = 1000
 const CLICK_GRACE_NS: u64 = 250_000_000
@@ -40,7 +38,7 @@ pub fn Panel.create(start: Start, board: Pasteboard) -> Panel needs { Front, std
     let palette = Palette { launcher: launcher.Launcher.new(new_session(), move recents, now, mut requests), now, zoom, reports: reports.Reports.new(if start.folder is .Some(folder) { store.events_path(folder) } else { "" }) }
     if !start.notice.is_empty() { palette.wishes.push(.Step(.Notice(start.notice.clone()))) }
     let p = Panel {
-        window: ui.Window.open(look.WIDTH, look.HEIGHT, "smallcast blood", .Dark, .FloatingPanel { start_hidden: true })
+        window: ui.Window.open(look.WIDTH, look.HEIGHT, "smallcast", .Dark, .FloatingPanel { start_hidden: true })
         scene: ui.Scene.open<Msg>(128, look.WIDTH, look.HEIGHT)
         palette, board: Pasteboard { name: board.name.clone() }, requests
         events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
@@ -64,10 +62,6 @@ pub fn Panel.begin(mut p: Panel, desk: Desk) needs { Front } {
 
 priv fn new_session() -> str needs { std.sys.Random } {
     (std.Uuid.v4() ?? std.Uuid.nil()).text()
-}
-
-pub fn Panel.take_shortcut(mut p: Panel) -> bool needs { ui.WindowHost } {
-    p.window.register_hotkey(SHORTCUT, SPACE_KEY, ui.Mods { ctrl: true, opt: true })
 }
 
 priv fn Panel.send(mut p: Panel, move msg: Msg) {

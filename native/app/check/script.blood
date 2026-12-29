@@ -17,7 +17,7 @@ priv fn marks(p: smallcast.Panel) -> str {
 
 priv fn open(mut r: Rig, desk: smallcast.Desk) needs { App } {
     if r.panel.shown { return }
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     let end = std.sys.Clock.now() + 8_000_000_000
     while !r.panel.shown && std.sys.Clock.now() < end { let _ = r.panel.turn(desk, 100) }
     if !r.panel.shown { note(mut r, false, "the shortcut opens it") }
@@ -58,14 +58,14 @@ priv fn script(mut r: Rig, desk: smallcast.Desk) needs { App } {
     r.expect(desk, "the lists are loaded while the panel is hidden") { p => p.palette.launcher.lists.apps.len() > 0 && p.palette.icons.len() > 0 && !p.shown }
     r.expect(desk, "there is no Dock icon") { _ => Keys.has_dock_icon() == 0 }
 
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     r.expect(desk, "the shortcut opens the panel") { p => p.shown && Keys.on_screen() == 1 }
     for key in [S, (0u32, 'a'), (3u32, 'f')] { tap(key) }
     r.expect(desk, "typing saf puts Safari first") { p => p.palette.launcher.query == "saf" && title_of(p, 0) == "Safari" && p.palette.launcher.selected == 0 }
     tap(ENTER)
     does(mut r, desk, "Enter opens Safari and hides the panel", "open /Applications/Safari.app\n")
 
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     r.expect(desk, "reopening gives an empty query with the last used first") { p => p.shown && p.palette.query.value == "" && p.palette.launcher.selected == 0 && title_of(p, 0) == "Safari" }
     tap(DOWN)
     tap(DOWN)
@@ -82,7 +82,7 @@ priv fn script(mut r: Rig, desk: smallcast.Desk) needs { App } {
     tap(ESCAPE)
     r.expect(desk, "Escape hides the panel") { p => !p.shown && Keys.on_screen() == 0 }
 
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     tap(S)
     r.expect(desk, "a key sent right behind the shortcut is typed") { p => p.shown && p.palette.query.value == "s" }
     Keys.compose("´")
@@ -91,9 +91,9 @@ priv fn script(mut r: Rig, desk: smallcast.Desk) needs { App } {
     Keys.lose_focus()
     r.expect(desk, "losing focus hides the panel") { p => !p.shown && Keys.on_screen() == 0 && p.palette.query.value == "" }
 
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     r.expect(desk, "the shortcut opens it again") { p => p.shown }
-    Keys.shortcut(smallcast.SHORTCUT)
+    Keys.shortcut(smallcast.OPEN_SHORTCUT)
     r.expect(desk, "the shortcut hides an open panel") { p => !p.shown }
     first_frame(mut r, desk)
 }

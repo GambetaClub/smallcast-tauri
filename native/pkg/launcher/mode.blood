@@ -77,7 +77,7 @@ pub fn Mode.footer(m: Mode) -> Footer {
                 Hint { keys: "⌘E", label: "Edit" }
                 Hint { keys: "⌘⌫", label: "Delete" }
             ]
-            right: [Hint { keys: "⌘⇧V", label: "Clipboard" }, close]
+            right: [Hint { keys: shortcuts.CLIPBOARD.label, label: "Clipboard" }, close]
         }
     }
 }
