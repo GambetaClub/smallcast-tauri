@@ -60,7 +60,7 @@ pub fn without_clips(log: [u8]) -> Option<std.bytes.Bytes> {
 priv fn without_clip(line: [u8]) -> Option<str> {
     let event = parse(line) catch { std.json.Bad { .. } => { return .Some("") } }
     let .Some(data) = event.get_view("data") else { return .None }
-    if member_text(data, "kind") != .Some("clipboard") || member_text(data, "name") == .Some(CLIPBOARD_ENTRY) { return .None }
+    if member_text(data, "kind") != .Some("clipboard") || data.get_view("name").is_none() || member_text(data, "name") == .Some(CLIPBOARD_ENTRY) { return .None }
     .Some(with(event, "data", with(data, "name", json_text(CLIPBOARD_ENTRY))).encode())
 }
 

@@ -1370,7 +1370,7 @@ def damaged_snippets(base):
 
 
 def old_usage_log(base):
-    kept = event("app", "clipboard").encode() + b"\xff not UTF-8\n" + event("clipboard", "Clipboard entry").encode() + event("command", "x", q="clipboard").replace(",", ", ").encode()
+    kept = event("app", "clipboard").encode() + b"\xff not UTF-8\n" + event("clipboard", "Clipboard entry").encode() + b'{"data": {"kind": "clipboard"}}\n' + event("command", "x", q="clipboard").replace(",", ", ").encode()
     lost = (event("clipboard", f"{MARK} text \u65e5\u672c") + event("clipboard", f"{MARK} failed", success=False, later=[1])).encode()
     cut = event("clipboard", f"{MARK} cut off")[:-90].encode()
     cleaned = (event("clipboard", "Clipboard entry") + event("clipboard", "Clipboard entry", success=False, later=[1])).encode()
