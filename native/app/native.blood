@@ -13,7 +13,7 @@ pub shareable extern service NativeSys {
     fn read_text(board: [u8], host: u64, event: u64, a: i64, b: i64) = "sc_read_text"
     fn text_length(of: u32) -> u64 = "sc_text_length"
     fn take_text(of: u32, mut text: [u8]) = "sc_take_text"
-    fn copy_text(board: [u8], text: [u8], unseen: i32) = "sc_copy_text"
+    fn copy_text(board: [u8], text: [u8], private: i32) = "sc_copy_text"
     fn copy_picture(board: [u8], path: [u8]) -> i32 = "sc_copy_picture"
     fn ask_to_paste() = "sc_ask_to_paste"
     fn paste() -> i32 = "sc_paste"

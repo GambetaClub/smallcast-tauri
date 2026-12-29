@@ -133,12 +133,12 @@ priv fn lists(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     close(mut r, desk)
 
     pick(mut r, desk, "blue reply", "Blue reply")
-    r.expect(desk, "a snippet is copied and the panel says so") { p => p.shown && p.palette.launcher.message == "Copied to clipboard" && on_board(board) == "the body of the blue reply" }
+    r.expect(desk, "a snippet is copied and the panel says so") { p => p.shown && p.palette.launcher.message == "Copied to clipboard" && on_board(board) == "the body of the blue reply$CONCEALED" }
     r.expect(desk, "then the panel hides and it is pasted once") { p => !p.shown && Mac.pastes() == 1 }
 
     Mac.allow_paste(0)
     pick(mut r, desk, "door", "Door code")
-    r.expect(desk, "without permission the text stays on the clipboard") { p => !p.shown && on_board(board) == "4711" && p.palette.launcher.error.contains("Accessibility") }
+    r.expect(desk, "without permission the text stays on the clipboard") { p => !p.shown && on_board(board) == "4711$CONCEALED" && p.palette.launcher.error.contains("Accessibility") }
     open(mut r, desk)
     r.expect(desk, "and the next open says why") { p => p.palette.launcher.error.starts_with("paste failed — grant Accessibility") }
     Mac.allow_paste(1)
@@ -151,7 +151,7 @@ priv fn lists(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     r.expect(desk, "the snippets that the app copied are not in it") { p => !marks(p).contains("the body") && !marks(p).contains("4711") }
     let _ = other(["copy", board.clone(), "something newer"])
     tap(ENTER)
-    r.expect(desk, "Enter copies it again and pastes it") { p => !p.shown && Mac.pastes() == 2 && on_board(board) == "copied by the user" }
+    r.expect(desk, "Enter copies it again and pastes it") { p => !p.shown && Mac.pastes() == 2 && on_board(board) == "copied by the user$CONCEALED" }
     r.expect(desk, "the usage log says that a clip was used") { _ => on_disk(home, "analytics.jsonl").contains("Clipboard entry") }
     note(mut r, !on_disk(home, "analytics.jsonl").contains("copied by the user"), "but not which")
 

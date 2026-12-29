@@ -33,7 +33,7 @@ priv fn take(of: u32) -> Option<str> needs { NativeSys } {
     (try std.text.from_utf8_slice(std.buf.slice<u8>(text, 0, length))).ok()
 }
 
-/// The watcher does not report a `private` copy.
+/// No clipboard history keeps a `private` copy, neither this app's nor another's.
 pub fn Pasteboard.copy_text(p: Pasteboard, text: str, private: bool) needs { NativeSys } {
     NativeSys.copy_text(std.bytes.of_str(p.name), std.bytes.of_str(text), if private { 1 } else { 0 })
 }

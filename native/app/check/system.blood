@@ -25,6 +25,7 @@ priv shareable extern service Mac {
 
 priv const ALL_FOUR: u32 = 0x1B00
 priv const SIDE: u32 = 52
+priv const CONCEALED: str = " org.nspasteboard.ConcealedType="
 
 priv fn note(mut r: Rig, holds: bool, what: str) needs { std.sys.Stdio } {
     if !holds { r.failed += 1 }
@@ -81,6 +82,7 @@ priv fn clipboard(mut r: Rig, files: str, board: smallcast.Pasteboard) needs { u
     for text in ["one snippet", "another snippet"] {
         board.copy_text(text, true)
         note(mut r, next_copy(mut r, 1200) == "nothing", "a private copy of the app's own is left out")
+        note(mut r, other(["read", board.name.clone()]) == "public.utf8-plain-text=$text$CONCEALED", "and marked, so that other apps and the next start leave it out too")
     }
     let _ = other(["copy", board.name.clone(), "one snippet"])
     note(mut r, next_copy(mut r, 2000) == "one snippet", "the same text copied by the user is seen")
