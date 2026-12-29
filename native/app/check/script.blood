@@ -152,6 +152,8 @@ priv fn lists(mut r: Rig, desk: smallcast.Desk) needs { App, std.sys.Host } {
     let _ = other(["copy", board.clone(), "something newer"])
     tap(ENTER)
     r.expect(desk, "Enter copies it again and pastes it") { p => !p.shown && Mac.pastes() == 2 && on_board(board) == "copied by the user" }
+    r.expect(desk, "the usage log says that a clip was used") { _ => on_disk(home, "analytics.jsonl").contains("Clipboard entry") }
+    note(mut r, !on_disk(home, "analytics.jsonl").contains("copied by the user"), "but not which")
 
     pick(mut r, desk, "blue docs", "Blue docs")
     does(mut r, desk, "a quicklink opens", "open https://example.com/blue\n")

@@ -163,10 +163,12 @@ fn Launcher.run(mut l: Launcher, item: Item, now_ms: u64, mut out: Vec<Request>)
     let recent = if calc || item is .File { .. } | .Clipboard { .. } { "" } else { entry.key() }
     let named = entry.usage_key()
     let colon = named.find(":") ?? 0
+    // A clip is named by its text, which may be a password.
+    let name = if item is .Clipboard { .. } { "Clipboard entry" } else { named[colon + 1..named.len()].clone() }
     let run = Running {
         number: 0, recent
         execution: .Some(Execution {
-            session: l.session.clone(), kind: if calc { "calc" } else { named[0..colon].clone() }, name: named[colon + 1..named.len()].clone()
+            session: l.session.clone(), kind: if calc { "calc" } else { named[0..colon].clone() }, name
             started_ms: now_ms, query: l.query.clone(), rows: l.len(), filter: l.mode.kind()
         })
     }

@@ -37,6 +37,8 @@ export class Pair {
     if (command === "analytics_record") {
       const data = JSON.parse(JSON.stringify(args.data));
       if (data.name) data.name = data.name.toWellFormed();
+      // Fixed: the old app logs the text of the clip as its name.
+      if (args.kind === "execute" && data.kind === "clipboard") data.name = "Clipboard entry";
       if (!args.kind.startsWith("perf_")) this.events.push({ session: args.sessionId, kind: args.kind, data });
       return resolve();
     }

@@ -388,6 +388,15 @@ const CASES = {
     const { url, answers } = c.requests.at(-1);
     same("opened", ["https://example.com/{q}?in={place}", { q: "a b", place: "ünï" }], [url, answers]);
   },
+  async a_clip_is_logged_with_its_text(c) {
+    await c.open(true);
+    await c.rows("clipboard", [clip("1", "a secret")]);
+    await c.key("Enter");
+    await c.old_gets("execute_clipboard", null);
+    await c.ours_get("CopyText", ok);
+    const logged = (args) => [args.kind, args.data.kind, args.data.name];
+    c.differ("logged as", ["execute", "clipboard", "a secret"], ["execute", "clipboard", "Clipboard entry"], [logged(c.events.old.at(-1)), logged(c.events.ours.at(-1))]);
+  },
   async no_clip_matches(c) {
     await c.open(true);
     await c.rows("clipboard", [clip("1", "hello")]);
