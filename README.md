@@ -100,14 +100,16 @@ mv native/app/build/smallcast.app /Applications/
 
 If you used the Tauri version, the first start copies your snippets, links and settings, and leaves the old folder as it is.
 
-## Small
+## Small and quick
 
 | | This app | The Tauri version it replaces |
 |---|---|---|
 | App on disk | 6.6 MB | 16.4 MB |
-| Memory while hidden | about 50 MB, 1 process | about 423 MB, 4 processes |
+| Memory while hidden, after use | 71 to 82 MB, 1 process | about 423 MB, 4 processes |
+| Processor time per key | 0.85 ms | 8 to 9 ms |
+| Work per key, slowest 5% start at | 1.3 ms, drawing included | 8 to 9 ms, before drawing |
 
-<sub>Memory measured on 28 December 2026 and size on 29 December, on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Memory is the footprint macOS reports, added up over all processes of the app.</sub>
+<sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Both apps were timed without a window on the screen, so this is the work each app does and not how soon you see the result, which has not been compared yet. The two tests are not identical: [how it was measured](docs/speed.md).</sub>
 
 ## Shortcuts
 
