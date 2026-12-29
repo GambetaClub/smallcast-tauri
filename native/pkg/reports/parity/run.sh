@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+../../../old-app.sh
 : "${BLOOD:=blood}"
 export LC_ALL=en_US.UTF-8 NODE_PATH="$PWD/node_modules"
 mkdir -p .build
