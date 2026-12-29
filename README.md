@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="#the-numbers">The numbers</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
@@ -33,6 +34,23 @@
     <img src="docs/assets/demo-light.gif" alt="Typing notes finds an app, files, a quicklink and snippets. Going down to a snippet and pressing Return copies it." width="100%">
   </picture>
 </p>
+
+## The numbers
+
+smallcast used to be a [Tauri](https://tauri.app) app. This is what changed when it was rewritten in Blood.
+
+| | Before (Tauri) | After (Blood) | |
+|---|---|---|---|
+| Processor time per key | 8 to 9 ms | 0.85 ms | about 10 times less |
+| Memory while hidden, after use | about 423 MB, 4 processes | 71 to 82 MB, 1 process | 5 to 6 times less |
+| App on disk | 16.4 MB | 6.6 MB | 2.5 times smaller |
+| Typing a letter: the final list is on the screen | 59 ms | 27 ms | about twice as fast |
+| Typing a letter: something changes on the screen | 27 ms | 14 ms | about twice as fast |
+| Opening the panel | 25 ms | 28 ms | not faster |
+
+The goal was ten times faster, lighter and smaller. Only the processor time got there.
+
+<sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. The times on the screen are middle values of 136 letters and 16 openings for each app, taken back to back. [All results, and how they were measured](docs/speed.md).</sub>
 
 ## How it works
 
@@ -103,22 +121,7 @@ If you used the Tauri version, the first start copies your snippets, links and s
 
 ## Before and after
 
-Until December 2026 smallcast was a [Tauri](https://tauri.app) app: a web page in a window, with a Rust program behind it. It is now one native program written in Blood, with the same panel, shortcuts and data.
-
-**Results**
-
-| | Before (Tauri) | After (Blood) | |
-|---|---|---|---|
-| Processor time per key | 8 to 9 ms | 0.85 ms | about 10 times less |
-| Memory while hidden, after use | about 423 MB, 4 processes | 71 to 82 MB, 1 process | 5 to 6 times less |
-| App on disk | 16.4 MB | 6.6 MB | 2.5 times smaller |
-| Typing a letter: the final list is on the screen | 59 ms | 27 ms | about twice as fast |
-| Typing a letter: something changes on the screen | 27 ms | 14 ms | about twice as fast |
-| Opening the panel | 25 ms | 28 ms | not faster |
-
-The goal was ten times faster, lighter and smaller. Only the processor time got there.
-
-<sub>Measured on 28 and 29 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. The times on the screen are middle values of 136 letters and 16 openings for each app, taken back to back. [All results, and how they were measured](docs/speed.md).</sub>
+Until December 2026 smallcast was a [Tauri](https://tauri.app) app: a web page in a window, with a Rust program behind it. It is now one native program written in Blood, with the same panel, shortcuts and data. [The numbers](#the-numbers) are at the top.
 
 **Stack**
 
