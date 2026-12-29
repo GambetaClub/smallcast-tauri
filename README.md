@@ -1,113 +1,158 @@
 <p align="center">
-  <img src="docs/assets/icon.png" alt="smallcast" width="128" height="128" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
+    <img src="docs/assets/banner-light.webp" alt="smallcast: one shortcut for apps, files, snippets and links. Beside it, the panel with the results for the word notes." width="100%">
+  </picture>
 </p>
 
 <h1 align="center">smallcast</h1>
 
 <p align="center">
-  A smaller, keyboard-first launcher for macOS. Press <kbd>⌘ Space</kbd> anywhere, type, hit Enter.<br/>
-  Snippets, quicklinks, apps, files, Claude CLI agents, Vite ports, Docker — all in one fuzzy pass.
+  A keyboard launcher for macOS. Press <kbd>⌘</kbd> <kbd>Space</kbd>, type a few letters, press <kbd>↵</kbd>.
 </p>
 
-> macOS-only (Ventura+). Personal fork for my own setup.
+<p align="center">
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#privacy-and-storage">Privacy</a> ·
+  <a href="#credits">Credits</a>
+</p>
 
-## Credits
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15%2B-3b3b3b?style=flat" alt="macOS 15 or later">
+  <img src="https://img.shields.io/badge/written%20in-Blood-3b3b3b?style=flat" alt="Written in Blood">
+  <img src="https://img.shields.io/badge/app%20size-6.0%20MB-3b3b3b?style=flat" alt="App size 6.0 MB">
+</p>
 
-smallcast is a fork of **[davidcast](https://github.com/davidbroza/davidcast)** by **[David Broza](https://github.com/davidbroza)**.
-The palette, store, ranking, agents, Docker, Vite, clipboard, analytics, recommendations and backup are all his work.
-This fork trims it down and changes file search. Go use the original if you want themes, workspaces or auto-updates.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
+    <img src="docs/assets/demo-light.gif" alt="Typing notes finds an app, two files, a quicklink and a snippet. Going down to the snippet and pressing Return copies it." width="100%">
+  </picture>
+</p>
 
-## What's different from davidcast
+## How it works
 
-**Removed**
+1. Press <kbd>⌘</kbd> <kbd>Space</kbd> in any app. The panel opens on the display with the pointer.
+2. Type. One search covers apps, commands, System Settings pages, snippets, quicklinks and files.
+3. Press <kbd>↵</kbd>. The app opens, the snippet is pasted, the link opens in your browser. The panel hides.
 
-- Themes, background overlays and the bundled fonts
-- Workspaces and the workspace switcher
-- Window management (`wm.*` commands)
-- The `⌃⌥I` iTerm hotkey
-- Confetti and laser effects
-- Auto-updates and the Homebrew cask (build from source instead)
+## Features
 
-**Changed or added**
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/files-dark.webp"><img src="docs/assets/files-light.webp" alt="Files found for the word plan, with small pictures of the images"></picture>
+      <br><b>Files</b><br>Search your home folder, narrow it with <code>:png</code> or <code>:newest</code>, and drag a row into any app.
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/snippets-dark.webp"><img src="docs/assets/snippets-light.webp" alt="A list of snippets with their keywords"></picture>
+      <br><b>Snippets and quicklinks</b><br>Paste saved text at the cursor, or open a saved address that asks for its <code>{words}</code> first.
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/clipboard-dark.webp"><img src="docs/assets/clipboard-light.webp" alt="The clipboard history with the age of each entry"></picture>
+      <br><b>Clipboard history</b><br><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> lists the last 200 texts you copied, and <kbd>↵</kbd> pastes one again.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots-dark.webp"><img src="docs/assets/screenshots-light.webp" alt="A list of screenshots with a large preview of the selected one"></picture>
+      <br><b>Screenshots</b><br>See the newest first with a preview, and press <kbd>↵</kbd> to copy the picture.
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.webp"><img src="docs/assets/agents-light.webp" alt="Running Claude Code sessions with folder, branch, terminal and running time"></picture>
+      <br><b>Claude Code agents</b><br>See each running session with its folder and branch, and press <kbd>↵</kbd> to bring its terminal forward.
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/pulls-dark.webp"><img src="docs/assets/pulls-light.webp" alt="Open pull requests of two repositories"></picture>
+      <br><b>GitHub</b><br>List open pull requests and search issues in the repositories you choose, or see what is assigned to you.
+    </td>
+  </tr>
+</table>
 
-- Hotkey is `⌘ Space` instead of `⌥ Space`
-- File search uses an `fsearch` whole-disk index instead of `fd`, hides noise (hidden folders, `~/Library`, build output, app bundles) and drops typo lookalikes
-- The empty file list shows recent files from Desktop, Documents, Downloads, Pictures, Movies and iCloud Drive
-- Drag a file row out of the palette into any app
-- Finder shows up in the app list
-- Only one copy can run at a time
-- Optional stable code signing (`APPLE_SIGNING_IDENTITY`) so macOS permissions survive rebuilds
+**Also built in:** sums (`1280 * 0.75`), Vite servers, shells and logs of Docker containers, Claude Code skills, system stats, lock, sleep, restart and empty trash, ranking that learns from your use (off by default), import from Raycast, backup to a git repository, start at login.
 
 ## Install
 
-```bash
-just install        # builds smallcast.app and puts it in /Applications
+There is no download yet, so you build it. You need a Mac with Apple silicon, macOS 15 or later, the Xcode command line tools, and [Blood](https://github.com/anomalyco/blood). This repository uses Blood 0.0.19.
+
+```sh
+git clone https://github.com/GambetaClub/smallcast.git
+cd smallcast
+native/app/bundle.sh
+cp -R native/app/build/smallcast.app /Applications/
+open /Applications/smallcast.app
 ```
 
-Then grant **System Settings → Privacy & Security → Accessibility → smallcast** to paste snippets at the cursor. Without it, snippets still land on the clipboard.
+- **Shortcut.** Spotlight uses <kbd>⌘</kbd> <kbd>Space</kbd> too. Turn it off in System Settings → Keyboard → Keyboard Shortcuts → Spotlight.
+- **Accessibility.** Allow smallcast in System Settings → Privacy & Security → Accessibility, so it can paste for you and lock the screen. Without it, snippets still land on the clipboard.
+- **File search** needs [fsearch](https://github.com/noahdunnagan/fsearch) at `~/.local/bin/fsearch`. **GitHub** needs the [`gh`](https://cli.github.com) command, signed in.
 
-## What it does
+If you used the earlier smallcast, remove that app before you copy this one. The first start copies your snippets, links and settings, and leaves the old folder as it is.
 
-| | |
+## Small
+
+| | This app | The Tauri version it replaces |
+|---|---|---|
+| App on disk | 6.0 MB | 16 MB |
+| Memory while hidden | about 50 MB, 1 process | about 423 MB, 4 processes |
+
+<sub>Measured on 28 December 2026 on one Mac: Apple M5 (Mac17,2), 24 GB, macOS 26.6.2. Memory is the footprint macOS reports, added up over all processes of the app.</sub>
+
+## Shortcuts
+
+| Keys | What they do |
 |---|---|
-| **Global palette** | `⌘ Space` anywhere. Single input, fuzzy search. |
-| **Snippets** | Text stored on disk, pasted at cursor. `{placeholder}` args supported. Mark one `sensitive` to mask it. |
-| **Quicklinks** | URL templates with `{arg}` substitution. Open in default browser, Chrome or Safari. |
-| **App launcher** | Scans `/Applications`, `/System/Applications`, `~/Applications`, plus Finder. |
-| **Claude CLI agents** | Finds each running agent's terminal tab; `↵` jumps back to it. Shows git branch and a dirty marker. |
-| **Vite dev servers** | Lists listening Vite ports; `↵` opens the URL. |
-| **Docker containers** | `↵` opens a shell, type `logs` for `docker logs -f`. |
-| **File search** | Whole-disk search through `fsearch`. Query syntax: `:png`, `:img`, `:newest`. Image thumbnails, drag rows out. |
-| **Find Screenshots** | Side preview. `↵` copies the path, `⌘⇧C` copies the bitmap, `⌘R` reveals in Finder. |
-| **Clipboard history** | `⌘⇧V` opens it directly. |
-| **GitHub** | Your assigned issues, issues and PRs. |
-| **Skills browser** | Browse Claude Code `SKILL.md` files with a markdown preview. |
-| **System actions and stats** | Lock, sleep, restart, empty trash; CPU, memory, disk, battery. |
-| **Smart ranking** | Recents, kind priority, prefix bonus. Opt-in on-device recommendations. |
-| **Local analytics** | `~/Library/Application Support/smallcast/analytics.jsonl`. Never leaves the machine. |
-| **Git backup** | Push the store to a git remote you control (Preferences → Backup). |
-| **Raycast import** | Import a Raycast JSON export in Preferences. |
-| **Menu-bar only** | No dock icon. |
+| <kbd>⌘</kbd> <kbd>Space</kbd> | Open or hide the panel, in any app |
+| <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> | Open the clipboard history, in any app |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move through the list |
+| <kbd>↵</kbd> | Run the selected row |
+| <kbd>esc</kbd> | Close |
 
-## Keybindings
+<details>
+<summary>All shortcuts</summary>
 
-| Key | Action |
+| Keys | What they do |
 |---|---|
-| `↵` | Run the selected item |
-| `↑` / `↓`, `⌃P` / `⌃N`, `⌃K` / `⌃J` | Navigate |
-| `⌃U` | Clear the query |
-| `⌘N` | New snippet / quicklink |
-| `⌘E` | Edit the selected item |
-| `⌘⌫` | Delete the selected item (press twice) |
-| `⌘,` | Preferences |
-| `⌘⇧V` | Clipboard history |
-| `esc` | Close (or drop the active filter first) |
+| <kbd>⌃N</kbd> <kbd>⌃P</kbd> or <kbd>⌃J</kbd> <kbd>⌃K</kbd> | Move down and up |
+| <kbd>⌃U</kbd> | Empty the search field |
+| <kbd>⌘N</kbd> | New snippet, starting with the text on the clipboard |
+| <kbd>⌘E</kbd> | Edit the selected snippet or quicklink |
+| <kbd>⌘⌫</kbd> twice | Delete the selected snippet or quicklink, with the search field empty |
+| <kbd>⌘⌫</kbd> | Remove a clipboard entry, with the search field empty |
+| <kbd>⌘,</kbd> | Preferences |
+| <kbd>⌘+</kbd> <kbd>⌘-</kbd> <kbd>⌘0</kbd> | Larger, smaller, normal size |
+| <kbd>⌘C</kbd> | Copy the path of a file or skill |
+| <kbd>⌘⇧C</kbd> | Copy the picture itself, or the text of a skill |
+| <kbd>⌘↵</kbd> | Open the file |
+| <kbd>⌘R</kbd> | Show the file in Finder |
+| <kbd>/</kbd> as the first letter | Search folders only |
+| <kbd>:png</kbd> <kbd>:img</kbd> <kbd>:newest</kbd> | Only that file type, only images, newest first |
 
-On file rows: `↵` or click opens the file (images in Preview), `⌘↵` force-opens in screenshot mode, `⌘C` copies the path, `⌘⇧C` copies the image, `⌘R` reveals in Finder.
+</details>
 
-## Storage
+## Privacy and storage
 
-Everything is plain JSON under `~/Library/Application Support/smallcast/`:
+Everything is in `~/Library/Application Support/smallcast-blood`, in plain files that only your user account can read:
 
-```
-config.json
-workspaces/<id>/snippets.json
-workspaces/<id>/quicklinks.json
-analytics.jsonl
-recommender_state.json     # only if Recommendations is on
-.backup-git/               # only if git backup is set up
-```
+- `workspaces/default/snippets.json` and `quicklinks.json`, `config.json`, `recents.json`, `zoom.json`.
+- `clipboard.json` has the last 200 texts you copied. Copies that a password manager marks as secret are left out.
+- `analytics.jsonl` has your searches and what you ran. Show Analytics reads it and can delete it.
+- `recommender_state.json` exists only if you turn on the ranking that learns.
 
-Writes are atomic and deletes are tombstones, so you can `cat`, diff and hand-edit any of it.
+A snippet marked sensitive is hidden on screen. It is not encrypted on disk.
 
-## Develop
+smallcast has no telemetry and no update check. It uses the network in two cases:
 
-Needs macOS Ventura+, Node 20+ with pnpm, Rust stable, `just`, and `fsearch` at `~/.local/bin/fsearch` for file search.
+- **GitHub.** When you open a GitHub list or search issues, it runs `gh` with the login you already have.
+- **Git backup.** Only if you set it up, it pushes the folder to the repository you name. That includes your snippets and clipboard history, so use a private one. The search log stays out unless you include it.
 
-```bash
-just dev
-```
+## Credits
 
-## License
+smallcast is a fork of **[davidcast](https://github.com/davidbroza/davidcast)** by **[David Broza](https://github.com/davidbroza)**. The idea, the panel, the store, the ranking, the clipboard history, the agents, Docker and Vite lists, analytics and backup all come from David's app. This fork trims it, changes the file search and rewrites the app in Blood. If you want themes, workspaces, window management or automatic updates, use the original.
 
-The upstream repo has no license file. All original code is © David Broza.
+File search is [fsearch](https://github.com/noahdunnagan/fsearch) by Noah Dunnagan. Icons are adapted from [Lucide](https://lucide.dev), and the brand marks come from [Simple Icons](https://simpleicons.org).
+
+The upstream repository has no license file, so this one has none either. All original code is © David Broza.
